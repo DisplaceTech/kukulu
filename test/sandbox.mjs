@@ -8,7 +8,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner, testKeyFor } from "./harness.mjs";
 import net from "node:net";
 import { startControllerSocket, startLogSocket, startProxy, egressDecision, hostPortOf, planFor, containerArgs, projectIdFor, runtimeDirFor, main as sandboxMain } from "../scripts/sandbox.mjs";
-import { startBridge } from "../scripts/sandbox-entry.mjs";
+import { startBridge, GENESIS_WAIT_MS } from "../scripts/sandbox-entry.mjs";
 import { createHash } from "node:crypto";
 import { readEntries, verifyChain, loadPolicy, lockdownActive, appendEntry } from "../mcp/cleanroom.mjs";
 
@@ -969,6 +969,38 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
 }
 
 // ---------------------------------------------------------------- the real-container integration step (P2-14)
+
+// ---------------------------------------------------------------- the entry script waits for ready (P0-05)
+
+{
+  ok(Number.isInteger(GENESIS_WAIT_MS) && GENESIS_WAIT_MS > 0, "GENESIS_WAIT_MS is exported and is a positive integer");
+  const entry = path.join(ROOT, "scripts", "sandbox-entry.mjs");
+  // argv[1] is renamed first so the script does not take the import for its own entry point.
+  const driver = "const [file, argv, opts] = process.argv.slice(1); process.argv[1] = 'driver'; const m = await import(file); await m.main(JSON.parse(argv), JSON.parse(opts));";
+  const start = (argv, opts) => spawn(process.execPath, ["--input-type=module", "-e", driver, entry, JSON.stringify(argv), JSON.stringify({ bridgePort: 0, pollMs: 20, ...opts })], { stdio: ["ignore", "pipe", "pipe"] });
+  const finished = (proc) => new Promise((resolve) => {
+    let err = "";
+    proc.stderr.on("data", (c) => { err += c; });
+    proc.on("exit", (code) => resolve({ code, err }));
+  });
+  const dir = mkDir("kukulu-entry-");
+  const readyPath = path.join(dir, "ready");
+  const marker = path.join(dir, "marker");
+  const proc = start(["--exec", "sh", "-c", `echo started > ${marker}`], { readyPath, waitMs: 20000 });
+  const done = finished(proc);
+  await new Promise((resolve) => setTimeout(resolve, 500));
+  ok(!fs.existsSync(marker), "the entry script starts its command only after ready exists (nothing ran while ready was absent)");
+  fs.writeFileSync(readyPath, "genesis\n");
+  const result = await done;
+  ok(result.code === 0 && fs.existsSync(marker), "...and the command ran once ready appeared");
+
+  const never = path.join(dir, "never");
+  const marker2 = path.join(dir, "marker2");
+  const waited = await finished(start(["--exec", "sh", "-c", `echo started > ${marker2}`], { readyPath: never, waitMs: 300 }));
+  eq(waited.code, 1, "without ready it exits 1");
+  eq(waited.err, "sandbox: the launcher did not report a genesis within 0.3 s; nothing was started\n", "...with the message");
+  ok(!fs.existsSync(marker2), "...and starts nothing");
+}
 
 // Only with KUKULU_SANDBOX_IT=1 and docker on PATH: everything above runs with a fake engine.
 const SKIP_LINE = "sandbox integration: skipped (set KUKULU_SANDBOX_IT=1 with docker on PATH)";
