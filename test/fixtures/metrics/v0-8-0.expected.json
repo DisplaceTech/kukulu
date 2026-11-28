@@ -229,7 +229,8 @@
   "verifyFailures": null,
   "mutantsRun": null,
   "mutantsSurvived": null,
-  "activateFailures": null
+  "activateFailures": null,
+  "repeatRefusals": null
  },
  "tree": {
   "commits": null,

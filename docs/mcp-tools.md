@@ -582,6 +582,8 @@ Release the flight that `origin/<base>` says was archived last, after a human ha
 
 ## `kukulu_agents_sync`
 
+The fifth identical call in a row of this tool and `kukulu_config_show` (the same tool and arguments, no other tool call between) is refused, and with a plan on disk it halts the flight; see [operations.md](./operations.md#halts).
+
 Generate `.claude/agents/kukulu-<role>.md` for each of the four roles from the merged routing config. `/kukulu:go-flight` calls it once, before its loop; see [routing.md](./routing.md) for the full precedence.
 
 A role on a runner with an `effort` key gets that level as the file's `effort:` line. For a role whose runner is a configured one (neither the built-in `anthropic` runner nor no runner), the file's `model` is the role's served id; for every other role it is the model string as resolved. `kukulu_next`'s `model`, the routing table's `model` column and the genesis `roles` keep the model string.
@@ -614,6 +616,8 @@ A role on a runner with an `effort` key gets that level as the file's `effort:` 
 ---
 
 ## `kukulu_config_show`
+
+The fifth identical call in a row of this tool and `kukulu_agents_sync` (the same tool and arguments, no other tool call between) is refused, and with a plan on disk it halts the flight; see [operations.md](./operations.md#halts).
 
 The merged routing config, read-only, with the source of every value.
 

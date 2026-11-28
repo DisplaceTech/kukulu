@@ -5209,7 +5209,7 @@ function activateRunner(role) {
   return { ...base, error, reason };
 }
 
-const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0 };
+const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0 };
 
 /** The metrics counters (.kukulu/metrics/counters.json), or null when the file is absent or unreadable. */
 function readCounters() {
@@ -6257,6 +6257,55 @@ function send(msg) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
 
+// ⚠️ ASSUMPTION: how many identical calls in a row of kukulu_agents_sync or kukulu_config_show a controller gets before it is refused (SPEC 5.6).
+const REPEAT_LIMIT = 5;
+const REPEATED_TOOLS = ["kukulu_agents_sync", "kukulu_config_show"];
+const LOOP_REASON = /^the flight controller called \S+ \d+ times in a row without calling kukulu_next or kukulu_run_halt; the session was looping$/;
+// The last call of one of the two repeated tools in this process, or null once any other tool has been called.
+let lastRepeatable = null;
+
+/**
+ * Count a call of one of the two tools a looping controller repeats: consecutive calls with the same name and the same
+ * arguments, nothing else between. Returns the count including this call, or 0 for any other tool (which also starts the count again).
+ */
+function noteRepeatableCall(name, args) {
+  if (!REPEATED_TOOLS.includes(name)) {
+    lastRepeatable = null;
+    return 0;
+  }
+  const key = `${name}\0${JSON.stringify(args ?? {})}`;
+  lastRepeatable = { key, count: lastRepeatable && lastRepeatable.key === key ? lastRepeatable.count + 1 : 1 };
+  return lastRepeatable.count;
+}
+
+/**
+ * Refuse a repeated call. With a plan on disk the first refusal also halts the flight, so the next session starts from a
+ * clear state (SPEC U-03); every refusal while a plan is on disk is counted. Nothing here may fail the refusal itself.
+ */
+function refuseRepeat(name, n) {
+  let halted = false;
+  try {
+    if (exists(P.plan) && exists(P.progress) && exists(P.config)) {
+      bumpCounter("repeatRefusals");
+      const st = loadState();
+      if (!st.halted && !st.summarized) {
+        const reason = `the flight controller called ${name} ${n} times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`;
+        withRollback([P.state, P.feedback], () => {
+          st.halted = reason;
+          delete st.haltCap;
+          saveState(st);
+          if (cfg().policies.feedback) appendFeedback("controller", reason, "controller-loop", "auto");
+          gitCommitIfChanged([P.state, P.feedback], "chore: run halted", { stage: "controller" });
+        });
+      }
+      halted = LOOP_REASON.test(String(loadState().halted ?? ""));
+    }
+  } catch {
+    // a refusal has no result to carry a note: the halt is best effort
+  }
+  throw new ToolError(`${name} has been called ${n} times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed.${halted ? " The flight has been halted so that the next session starts from a clear state" : ""}`);
+}
+
 function handle(req) {
   const { id, method, params } = req;
   const reply = (result) => id !== undefined && send({ jsonrpc: "2.0", id, result });
@@ -6283,6 +6332,8 @@ function handle(req) {
       if (!tool) return fail(-32602, `unknown tool ${params?.name}`);
       try {
         checkLayout();
+        const repeated = noteRepeatableCall(params.name, params?.arguments);
+        if (repeated >= REPEAT_LIMIT) refuseRepeat(params.name, repeated);
         const result = tool.fn(params?.arguments || {});
         return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (e) {

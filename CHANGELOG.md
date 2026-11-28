@@ -23,6 +23,7 @@ All notable changes to this plugin. Format follows
 - `permissions` (a permission mode and an allow list) in the global file and its profiles, validated and resolved, and refused in `docs/kukulu.json` (U-01).
 - `kukulu_agents_sync` writes the plugin-root read rule, the configured allow rules and `defaultMode` into `.claude/settings.local.json`, and removes only what it wrote (U-01).
 - The headless ceiling is lifted in the sandbox and in `.claude/settings.local.json`, and `session.headlessCeiling` reports it (U-02).
+- The fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row is refused and halts the flight (U-03).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

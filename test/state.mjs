@@ -1005,6 +1005,48 @@ for (const [label, patch] of [
   });
 }
 
+// ---------------------------------------------------------------- a repeated call halts the flight (P3-04)
+
+{
+  const repo = plannedRepo();
+  const TEXT = (n) => `kukulu_config_show has been called ${n} times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed. The flight has been halted so that the next session starts from a clear state`;
+  const REASON = (n) => `the flight controller called kukulu_config_show ${n} times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`;
+  const counters = () => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+  await withServer(repo, async ({ call }) => {
+    for (let i = 0; i < 4; i++) await call("kukulu_config_show");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const fifth = await call("kukulu_config_show");
+    eq(fifth.error, TEXT(5), "with a plan on disk the fifth call is refused with the halt sentence");
+    eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, REASON(5), "...and halts the flight with the loop reason");
+    eq(subject(repo) + "|" + git(repo, ["rev-list", "--count", `${head}..HEAD`]), "chore: run halted|1", "...in one chore: run halted commit");
+    const entries = readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.category === "controller-loop");
+    eq(entries.length + "|" + entries[0].stage + "|" + entries[0].message, `1|controller|${REASON(5)}`, "...writes one controller-loop feedback entry");
+    eq(counters().repeatRefusals, 1, "...and counts repeatRefusals");
+    const after = git(repo, ["rev-parse", "HEAD"]);
+    const sixth = await call("kukulu_config_show");
+    eq(sixth.error, TEXT(6).replace("a clear state", "a clear state"), "a sixth call is refused too");
+    eq(git(repo, ["rev-parse", "HEAD"]) + "|" + counters().repeatRefusals, `${after}|2`, "a sixth call makes no second commit, and counts repeatRefusals once more");
+    const n = await call("kukulu_next");
+    eq(n.stage, "halt", "(setup) the flight is halted");
+    ok(!(await call("kukulu_run_resume", { reason: "stopped looping" })).error, "kukulu_run_resume clears the halt");
+    eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, null, "...and the state no longer holds it");
+    for (let i = 0; i < 4; i++) await call("kukulu_config_show");
+    ok(!(await call("kukulu_status")).error && !(await call("kukulu_verify")).error, "kukulu_verify is never refused for repetition");
+  });
+  const verifier = plannedRepo();
+  await withServer(verifier, async ({ call }) => {
+    let refused = 0;
+    for (let i = 0; i < 7; i++) if ((await call("kukulu_verify")).error) refused++;
+    eq(refused, 0, "kukulu_verify is never refused for repetition (seven calls)");
+  });
+  const bare = specRepo();
+  const head = git(bare, ["rev-parse", "HEAD"]);
+  await withServer(bare, async ({ call }) => {
+    for (let i = 0; i < 6; i++) await call("kukulu_config_show");
+    eq(hasFile(bare, ".kukulu/state.json") + "|" + hasFile(bare, ".kukulu/metrics/counters.json") + "|" + git(bare, ["rev-parse", "HEAD"]), `false|false|${head}`, "with no plan on disk nothing is written");
+  });
+}
+
 // ---------------------------------------------------------------- pre-0.6.0 layout and recorded flights (RN-06)
 
 {
@@ -1654,7 +1696,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   await withServer(repo, async ({ call }) => {
     eq((await call("kukulu_status")).counters, null, "kukulu_status.counters is null before anything is counted");
     await call("kukulu_verify");
-    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0 }), "kukulu_status reports the counters");
+    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0 }), "kukulu_status reports the counters");
     await call("kukulu_run_start");
     eq(git(repo, ["status", "--porcelain"]).includes("metrics"), false, "the counters file is not in git status after kukulu_run_start");
   });

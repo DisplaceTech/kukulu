@@ -81,7 +81,7 @@ Every task that was skipped because of it comes back too, transitively. A depend
 
 ## Halts
 
-Eight things halt a flight on purpose.
+Nine things halt a flight on purpose.
 
 **Owner action needed.** When the review finds nothing wrong and the only open item is a task blocked on something only you can do, the reviewer calls `kukulu_run_halt` with `owner action needed: <task id>: <what you must do>` instead of a verdict. Do what it says, then call `kukulu_run_resume({ reason })`; the next `kukulu_next` is the review stage again, and the reviewer unblocks the task with your answer.
 
@@ -108,6 +108,8 @@ To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what 
 
 **A runner that drops a later system message.** The same check halts a flight when the runner accepts the request but the reply does not carry the code sent in the system message that follows the first user message: the model's chat template dropped it, with no error, so a stage on it would lose the harness's later instructions silently. The halt reason says so and names "When the runner drops a later system message" in `docs/local-runners.md`; the record carries `shape.delivered: false`. Fix the template, then `kukulu_run_resume`; the shape check runs again.
 
+**A controller that loops.** The fifth identical call in a row of `kukulu_agents_sync` or `kukulu_config_show` (same tool, same arguments, no other tool call between, in one server process) is refused, and so is every one after it, with `<tool> has been called <n> times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed.` With a plan on disk the first refusal also halts the flight: `state.halted` is `the flight controller called <tool> <n> times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`, one `controller-loop` feedback entry is written, `chore: run halted` is committed, and the refusal ends with `The flight has been halted so that the next session starts from a clear state`. Every refusal while a plan is on disk adds one to the `repeatRefusals` counter. `kukulu_status`, `kukulu_verify` and every other tool are never refused for repetition. To continue, call `kukulu_run_resume({ reason })`; being another tool call, it also starts the count again. The limit is `REPEAT_LIMIT` in `mcp/server.mjs`: 5 identical calls (⚠️ ASSUMPTION), not configurable.
+
 **A stream merge conflict.** When a parallel stream's branch conflicts on merge, `kukulu_stream_finish` aborts the merge, keeps the stream's branch and worktree, and halts with the conflicting paths in the reason. Kūkulu cannot guess a merge. See [Parallel streams](#parallel-streams) for the recovery.
 
 ## When something goes wrong
@@ -115,6 +117,7 @@ To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what 
 | Symptom | What it means | What to do |
 |---|---|---|
 | A headless session (`claude -p`) ends ten minutes after the controller's last turn, mid-flight | The harness stops a headless stage that long after the controller's last turn unless `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` is `0`, which means no cap ([headless mode](https://code.claude.com/docs/en/headless), read 2026-11-27) | `kukulu_agents_sync` puts `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` into `.claude/settings.local.json`'s `env` (recorded in `.claude/kukulu-permissions.json`; a value you set there is kept, and the result's `settings.env` says `kept: <value>`), and the sandbox sets it in the container. Whether a settings file's `env` reaches a running MCP server is not documented on the pages read, so `kukulu_config_show`'s `session.headlessCeiling` and its note say what this session has: if it is not `0`, export it and start again |
+| A session calls `kukulu_agents_sync` or `kukulu_config_show` again and again and is refused | A controller stuck in a loop: the fifth identical call in a row is refused and, with a plan on disk, halts the flight with `the flight controller called <tool> <n> times in a row without calling kukulu_next or kukulu_run_halt; the session was looping` | Read what the controller was trying to do, fix that, then `kukulu_run_resume({ reason })` and start the flight again |
 | Controller stops immediately with `halt` | Read the `reason`: missing spec, or `halted` in state | Fix the named cause; for a halt other than a round cap, call `kukulu_run_resume`, then re-run |
 | The controller session itself gets blocked from stopping | Should not happen after 0.3.0: the guard only considers a stop it can attribute to the implementer | Check that `hooks/hooks.json`'s `SubagentStop` matcher is intact and that no project override replaced it; otherwise, file a bug |
 | Implementer stops with tasks open mid-task | The guard blocked and the agent still stopped, or the per-task stall cap tripped | Check `kukulu_status`'s `lockCounter` against the effective cap (`guardCap`, else `KUKULU_GUARD_CAP`, else 60); at the cap, something is wedged on one task: read its log and block it by hand |

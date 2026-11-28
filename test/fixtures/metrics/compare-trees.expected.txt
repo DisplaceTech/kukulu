@@ -118,6 +118,7 @@ Friction
   mutantsSurvived        not recorded  not recorded
   tasksReopened          1             0             -1
   activateFailures       0             0             0
+  repeatRefusals         not recorded  not recorded
 
 Trees
   files  2    2    0

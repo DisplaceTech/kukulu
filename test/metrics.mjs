@@ -786,4 +786,14 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(JSON.stringify(w.activateSeconds), '{"spark":16}', "wall.activateSeconds adds a record's shape.ms");
 }
 
+{
+  const f = buildMetrics({ counters: { repeatRefusals: 3 } }).friction;
+  eq(f.repeatRefusals + "|" + buildMetrics({}).friction.repeatRefusals, "3|null", "friction carries repeatRefusals");
+  const fresh = buildMetrics({ counters: { repeatRefusals: 3 } });
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.repeatRefusals;
+  const row = compareMetrics(fresh, old).sections.friction.at(-1);
+  eq(JSON.stringify([row.label, row.a, row.b, row.diff]), '["repeatRefusals",3,"not recorded",null]', "a 0.9.0 file shows not recorded for repeatRefusals, after activateFailures");
+}
+
 finish();

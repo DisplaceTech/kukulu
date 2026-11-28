@@ -698,6 +698,12 @@
         "a": 0,
         "b": 0,
         "diff": 0
+      },
+      {
+        "label": "repeatRefusals",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
       }
     ]
   }

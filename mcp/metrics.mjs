@@ -357,6 +357,7 @@ export function buildMetrics(inputs = {}) {
       mutantsRun: counter("mutantsRun"),
       mutantsSurvived: counter("mutantsSurvived"),
       activateFailures: counter("activateFailures"),
+      repeatRefusals: counter("repeatRefusals"),
     },
     tree: treeOf(i.git),
   };
@@ -451,6 +452,8 @@ export function compareMetrics(a, b) {
     }),
     row("tasksReopened", num(A, "tasks", "reopened"), num(B, "tasks", "reopened")),
     row("activateFailures", num(A, "friction", "activateFailures"), num(B, "friction", "activateFailures")),
+    // a counter added after 0.9.0 is absent from an older file, which is not the same as null
+    row("repeatRefusals", isObj(A.friction) && !("repeatRefusals" in A.friction) ? NOT_RECORDED : num(A, "friction", "repeatRefusals"), isObj(B.friction) && !("repeatRefusals" in B.friction) ? NOT_RECORDED : num(B, "friction", "repeatRefusals")),
   ];
 
   const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null });

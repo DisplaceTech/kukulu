@@ -2,8 +2,9 @@
 // The server speaks newline-delimited JSON-RPC 2.0 by hand, so the framing is
 // worth testing as carefully as the tools it carries.
 
-import { readFileSync } from "node:fs";
-import { finish, ok, eq, like, mkRepo, startServer, plannedRepo, setState, readFile } from "./harness.mjs";
+import { readFileSync, existsSync } from "node:fs";
+import path from "node:path";
+import { finish, ok, eq, like, mkRepo, startServer, plannedRepo, setState, readFile, git } from "./harness.mjs";
 
 const EXPECTED_TOOLS = [
   "kukulu_status",
@@ -204,6 +205,36 @@ eq(s.proc.exitCode, 0, "the server exits cleanly when stdin closes");
   const reply = await bare.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "x", version: "1" } });
   eq(JSON.stringify(Object.keys(reply.result).sort()) + "|" + reply.result.serverInfo.name, '["capabilities","protocolVersion","serverInfo"]|kukulu', "initialize's reply is unchanged");
   await bare.stop();
+}
+
+// -------------------------------------------------------------- a repeated call is refused (P3-04)
+
+{
+  const repo = mkRepo();
+  const srv = startServer(repo);
+  await srv.rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
+  const call = async (name, args = {}) => (await srv.rpc("tools/call", { name, arguments: args })).result;
+  const TEXT = (n, tool) => `${tool} has been called ${n} times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed.`;
+  const answers = [];
+  for (let i = 0; i < 4; i++) answers.push(Boolean((await call("kukulu_config_show")).isError));
+  eq(answers.join(","), "false,false,false,false", "four identical kukulu_config_show calls answer");
+  const fifth = await call("kukulu_config_show");
+  eq(fifth.isError + "|" + fifth.content[0].text, `true|${TEXT(5, "kukulu_config_show")}`, "...and the fifth is refused with the text (no plan on disk: the message ends before the halt sentence)");
+  eq(Boolean((await call("kukulu_config_show")).isError), true, "every call after it is refused too");
+  await call("kukulu_status");
+  eq(Boolean((await call("kukulu_config_show")).isError), false, "a different tool between them resets the count");
+  for (let i = 0; i < 3; i++) await call("kukulu_config_show");
+  eq(Boolean((await call("kukulu_config_show")).isError), true, "(setup) the count is back at five");
+  for (let i = 0; i < 4; i++) await call("kukulu_config_show", { x: i });
+  eq(Boolean((await call("kukulu_config_show", { x: 99 })).isError), false, "different arguments reset the count");
+  await call("kukulu_status");
+  for (let i = 0; i < 4; i++) await call("kukulu_agents_sync");
+  eq(Boolean((await call("kukulu_config_show")).isError), false, "kukulu_agents_sync is counted separately from kukulu_config_show");
+  let refusedStatus = 0;
+  for (let i = 0; i < 10; i++) if ((await call("kukulu_status")).isError) refusedStatus++;
+  eq(refusedStatus, 0, "kukulu_status is never refused for repetition (ten calls)");
+  eq(git(repo, ["status", "--porcelain"]).includes("state.json") + "|" + existsSync(path.join(repo, ".kukulu", "metrics", "counters.json")), "false|false", "with no plan on disk nothing is written");
+  await srv.stop();
 }
 
 finish();
