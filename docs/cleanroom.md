@@ -90,6 +90,8 @@ A positive-control flight (`"mode": "control-positive"`) is the same flight with
 
 ## The log
 
+Under `container+proxy`, entry 1 is the genesis and nothing is appended, and nothing is let out of the boundary, before it: the log socket answers `{ "error": "the chain has no genesis yet" }` and the proxy answers `403` with `kukulu egress: no flight has started in this project`. After the archive moves the log, the proxy still decides by the policy while nothing more is recorded.
+
 `.kukulu/cleanroom/log.jsonl` has one JSON object per line, with these keys in exactly this order:
 
 | Key | Value |

@@ -59,6 +59,38 @@ export function startControllerSocket({ socketPath, root, pluginRoot = PLUGIN_RO
   };
 }
 
+/** Whether the chain's first line is a genesis entry; reads only as much of the file as that line needs. */
+export function hasGenesis(logPath) {
+  let fd;
+  try {
+    fd = fs.openSync(logPath, "r");
+    const chunks = [];
+    const buf = Buffer.alloc(8192);
+    let total = 0;
+    for (;;) {
+      const n = fs.readSync(fd, buf, 0, buf.length, null);
+      if (n === 0) break;
+      const slice = Buffer.from(buf.subarray(0, n));
+      const nl = slice.indexOf(0x0a);
+      chunks.push(nl >= 0 ? slice.subarray(0, nl) : slice);
+      total += n;
+      if (nl >= 0 || total > 4 * 1024 * 1024) break;
+    }
+    const first = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+    return Boolean(first) && typeof first === "object" && !Array.isArray(first) && first.kind === "genesis";
+  } catch {
+    return false;
+  } finally {
+    if (fd !== undefined) fs.closeSync(fd);
+  }
+}
+
+/** The one place this file appends: a chain with no genesis gets nothing (SPEC S-02). */
+export function appendAfterGenesis(logPath, fields) {
+  if (!hasGenesis(logPath)) throw new Error("the chain has no genesis yet");
+  return appendEntry(logPath, fields);
+}
+
 /**
  * The log socket (SPEC C-02): the hooks inside the container send each entry here, and it is appended to the
  * chain outside, with data.source "box" so a reader can tell which entries were reported from inside. Each
@@ -79,7 +111,7 @@ export function startLogSocket({ socketPath, logPath }) {
         try {
           const fields = JSON.parse(line);
           fields.data = { ...(fields.data ?? {}), source: "box" };
-          const entry = appendEntry(logPath, fields);
+          const entry = appendAfterGenesis(logPath, fields);
           reply = { seq: entry.seq, hash: entry.hash };
         } catch (e) {
           reply = { error: e instanceof Error ? e.message : String(e) };
@@ -139,17 +171,17 @@ export function egressDecision({ policy, endpoints, lockdown, host, port }) {
 
 /**
  * A CONNECT-only HTTP proxy on a Unix socket (SPEC C-03). `decide(host, port)` returns
- * `{ allowed, reason }`; `record(entry)` hears every decision, a denial at once and an allowed
+ * `{ allowed, reason }` (a refusal may add `body`, the 403's text, and `record: false`); `record(entry)` hears every decision, a denial at once and an allowed
  * connection when it closes, with its byte counts. TLS is never intercepted: the tunnel is opaque.
  */
 export function startProxy({ socketPath, decide, record }) {
   const server = net.createServer((client) => {
     let head = Buffer.alloc(0);
     client.on("error", () => {});
-    const refuse = (target, reason) => {
-      const body = `kukulu egress: ${target} is not allowed by this flight's policy`;
+    const refuse = (target, reason, custom = null, recorded = true) => {
+      const body = custom ?? `kukulu egress: ${target} is not allowed by this flight's policy`;
       client.end(`HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: ${Buffer.byteLength(body)}\r\nConnection: close\r\n\r\n${body}`);
-      record({ target, decision: "denied", reason });
+      if (recorded) record({ target, decision: "denied", reason });
     };
     const onData = (chunk) => {
       head = Buffer.concat([head, chunk]);
@@ -181,7 +213,7 @@ export function startProxy({ socketPath, decide, record }) {
       const label = `${target.host}:${target.port}`;
       const verdict = decide(target.host, target.port);
       if (!verdict.allowed) {
-        refuse(label, verdict.reason);
+        refuse(label, verdict.reason, verdict.body ?? null, verdict.record !== false);
         return;
       }
       const started = Date.now();
@@ -236,6 +268,19 @@ export function startProxy({ socketPath, decide, record }) {
       server.once("error", reject);
     }),
     close: () => new Promise((resolve) => server.close(() => resolve())),
+  };
+}
+
+/**
+ * The proxy's `decide` for one `run`: nothing leaves the boundary until the chain has a genesis, the runner
+ * endpoints included; once one was seen the policy decides, even after the archive has moved the log (SPEC S-02).
+ */
+export function makeDecide({ policy, endpoints, logPath, lockdownNow }) {
+  let seen = false;
+  return (host, port) => {
+    if (!seen) seen = hasGenesis(logPath);
+    if (!seen) return { allowed: false, reason: "no genesis yet", body: "kukulu egress: no flight has started in this project", record: false };
+    return egressDecision({ policy, endpoints, lockdown: lockdownNow(), host, port });
   };
 }
 
@@ -521,10 +566,10 @@ async function runSandbox({ root, pluginRoot, env, engineOption, harnessArgs, st
   const logSocket = startLogSocket({ socketPath: path.join(runtimeDir, "log.sock"), logPath });
   const proxy = startProxy({
     socketPath: path.join(runtimeDir, "proxy.sock"),
-    decide: (host, port) => egressDecision({ policy, endpoints, lockdown: lockdownActive(policy, readProgress(root)), host, port }),
+    decide: makeDecide({ policy, endpoints, logPath, lockdownNow: () => lockdownActive(policy, readProgress(root)) }),
     record: (r) => {
       try {
-        appendEntry(logPath, { kind: "egress", stage: "controller", role: "session", tool: null, target: r.target, decision: r.decision, reason: r.reason, ...(r.data ? { data: r.data } : {}) });
+        appendAfterGenesis(logPath, { kind: "egress", stage: "controller", role: "session", tool: null, target: r.target, decision: r.decision, reason: r.reason, ...(r.data ? { data: r.data } : {}) });
       } catch {
         // an unwritable log must not take the proxy down; the gate sees the missing entries
       }

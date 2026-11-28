@@ -12,6 +12,8 @@ The container reaches the outside through three Unix sockets, all in a runtime d
 | `log.sock` | Log entries. The two clean-room hooks inside send each entry here instead of appending it; the entry is appended to the chain outside, with `data.source` set to `box` | `startLogSocket` |
 | `proxy.sock` | HTTP `CONNECT` requests, through a loopback bridge, for the egress proxy | the proxy (added later) |
 
+Under `container+proxy` entry 1 of the chain is the genesis, and nothing is appended before it: until the log's first line is a genesis, the log socket answers every line `{ "error": "the chain has no genesis yet" }` and creates no file, so a hook inside fails closed (see [Running a flight](#running-a-flight) for how `run` writes the genesis first).
+
 `usage` entries, the controller's included, cross the log socket with the full usage record (see [metrics.md](./metrics.md)) and `source: "box"`; nothing is written to `.kukulu/metrics/` inside the boundary.
 
 What an agent inside can do with them: call the same tools it would call without a sandbox, and have every tool call logged. What it cannot do: read the signing key, edit or truncate the log, change a clean-room hook (the policy, the hooks and `.kukulu/` are mounted read-only), or reach any host the proxy does not allow. A hook that cannot reach the log socket fails closed: the guard denies the call and the logger exits 1, both saying `the log socket is unreachable, so this call cannot be logged; restart the session with node scripts/sandbox.mjs run`.
@@ -26,6 +28,8 @@ A request is allowed when its `host:port` is one of:
 - an entry of `sandbox.egress`, or the host and port of an `allow.urls` entry, but only until lockdown (`lockdown.after` done). After lockdown they are denied with `lockdown is active`.
 
 A literal IP address is denied (`literal IP addresses are not allowed`) unless one of those lists names that literal, so a name cannot be dodged by resolving it elsewhere. Everything else is denied with `not allowed by this flight's policy`. The proxy resolves names itself; the container has no resolver.
+
+Nothing leaves the boundary before the genesis exists: until this `run` has seen a genesis in the log, the proxy refuses every host, the runner endpoints included, with `403` and the body `kukulu egress: no flight has started in this project`, and records nothing. Once it has seen one the policy decides, and it keeps deciding by the policy after the archive has moved the log away, though nothing more is recorded then (the log socket and the proxy append only to a chain that has a genesis).
 
 A denied request gets `HTTP/1.1 403 Forbidden`, `Content-Type: text/plain`, `Connection: close` and the body `kukulu egress: <host:port> is not allowed by this flight's policy`. Every decision becomes an `egress` entry in the chain (see [cleanroom.md](./cleanroom.md#the-log)): a denial at once, an allowed connection when it closes, with `data.bytesUp`, `data.bytesDown` and `data.ms`.
 

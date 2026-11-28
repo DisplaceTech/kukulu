@@ -7,7 +7,7 @@ import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner, testKeyFor } from "./harness.mjs";
 import net from "node:net";
-import { startControllerSocket, startLogSocket, startProxy, egressDecision, hostPortOf, planFor, containerArgs, projectIdFor, runtimeDirFor, main as sandboxMain } from "../scripts/sandbox.mjs";
+import { startControllerSocket, startLogSocket, startProxy, hasGenesis, appendAfterGenesis, makeDecide, egressDecision, hostPortOf, planFor, containerArgs, projectIdFor, runtimeDirFor, main as sandboxMain } from "../scripts/sandbox.mjs";
 import { startBridge, GENESIS_WAIT_MS } from "../scripts/sandbox-entry.mjs";
 import { createHash } from "node:crypto";
 import { readEntries, verifyChain, loadPolicy, lockdownActive, appendEntry } from "../mcp/cleanroom.mjs";
@@ -17,6 +17,9 @@ import { readEntries, verifyChain, loadPolicy, lockdownActive, appendEntry } fro
 const hostPortFor = (url) => { const { host, port } = hostPortOf(url); return `${host}:${port}`; };
 // Always /tmp, never TMPDIR: a Unix socket path is capped at 104 bytes on macOS, and its TMPDIR (/var/folders/...) leaves no room.
 const shortDir = () => fs.mkdtempSync(path.join(fs.realpathSync("/tmp"), "ks-"));
+
+/** The chain's first entry, as the launcher's genesis step leaves it; the log socket and the proxy append nothing before it. */
+const seedGenesis = (logPath) => appendEntry(logPath, { kind: "genesis", stage: "controller", role: "session", data: {} });
 
 const names = async (s) => (await s.rpc("tools/list", {})).result.tools.map((t) => t.name);
 
@@ -108,6 +111,7 @@ const runHookAsync = (script, payload, env) => new Promise((resolve) => {
   const dir = shortDir();
   const logPath = path.join(dir, "box-log.jsonl");
   const socketPath = path.join(dir, "l.sock");
+  seedGenesis(logPath);
   const logSocket = startLogSocket({ socketPath, logPath });
   await logSocket.listening;
   const env = { CLAUDE_PROJECT_DIR: repo, CLAUDE_PLUGIN_ROOT: ROOT, KUKULU_LOG_SOCKET: socketPath };
@@ -117,19 +121,19 @@ const runHookAsync = (script, payload, env) => new Promise((resolve) => {
     eq(denial.status, 2, "a guard denial over the log socket still exits 2");
     like(denial.stderr, /denied path: \/usr\/include\/zlib\.h \(deny\.paths\)/, "...with the reason on stderr");
     const entries = readEntries(logPath);
-    eq(entries.length + "|" + entries[0].kind + "|" + entries[0].data.source, "1|denied|box", "a guard denial sent over the log socket lands in the chain with source box");
+    eq(entries.length + "|" + entries.at(-1).kind + "|" + entries.at(-1).data.source, "2|denied|box", "a guard denial sent over the log socket lands in the chain with source box");
     ok(verifyChain(fs.readFileSync(logPath, "utf8").split("\n").filter(Boolean)).ok, "...in a chain that verifies");
     ok(!fs.existsSync(projectLog), "...and the project's own log is untouched");
 
 
     const allowed = await runHookAsync(GUARD, { hook_event_name: "PreToolUse", tool_name: "Read", tool_input: { file_path: path.join(repo, "docs", "SPEC.md") }, cwd: repo }, env);
     eq(allowed.status, 0, "an allowed call exits 0 over the log socket");
-    eq(readEntries(logPath).length, 1, "...and the guard sends nothing for it");
+    eq(readEntries(logPath).length, 2, "...and the guard sends nothing for it");
 
     const logged = await runHookAsync(LOGGER, { hook_event_name: "PostToolUse", tool_name: "Read", tool_input: { file_path: path.join(repo, "docs", "SPEC.md") }, cwd: repo, session_id: "s-1" }, env);
     eq(logged.status, 0, "the logger exits 0 over the log socket");
     const after = readEntries(logPath);
-    eq(after.length + "|" + after[1].kind + "|" + after[1].data.source, "2|allowed|box", "a logger entry sent over the log socket lands with source box");
+    eq(after.length + "|" + after[2].kind + "|" + after[2].data.source, "3|allowed|box", "a logger entry sent over the log socket lands with source box");
     ok(!fs.existsSync(projectLog), "...and the project's own log is still untouched");
 
     // the round trip, against the budget: the median logger run minus the median bare Node start, over ten runs each
@@ -173,6 +177,7 @@ const runHookAsync = (script, payload, env) => new Promise((resolve) => {
   const dir = shortDir();
   const logPath = path.join(dir, "box-log.jsonl");
   const socketPath = path.join(dir, "u.sock");
+  seedGenesis(logPath);
   const logSocket = startLogSocket({ socketPath, logPath });
   await logSocket.listening;
   const FULL = path.join(ROOT, "test", "fixtures", "transcripts", "agent-full.jsonl");
@@ -315,6 +320,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   const dir = shortDir();
   const logPath = path.join(dir, "forged-log.jsonl");
   const socketPath = path.join(dir, "f.sock");
+  seedGenesis(logPath);
   const logSocket = startLogSocket({ socketPath, logPath });
   await logSocket.listening;
   try {
@@ -969,6 +975,92 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
 }
 
 // ---------------------------------------------------------------- the real-container integration step (P2-14)
+
+// ---------------------------------------------------------------- nothing is appended or let out before the genesis (P0-07)
+
+{
+  const dir = shortDir();
+  const fields = { kind: "allowed", stage: "implement", role: "session", data: { target: "/x" } };
+  const missing = path.join(dir, "missing.jsonl");
+  const empty = path.join(dir, "empty.jsonl");
+  fs.writeFileSync(empty, "");
+  const other = path.join(dir, "other.jsonl");
+  fs.writeFileSync(other, `${JSON.stringify({ kind: "gate", seq: 1 })}\n`);
+  const garbled = path.join(dir, "garbled.jsonl");
+  fs.writeFileSync(garbled, "not json\n");
+  eq([missing, empty, other, garbled].map(hasGenesis).join(","), "false,false,false,false", "hasGenesis is false for a missing log, an empty log and a log whose first entry is not a genesis");
+  let thrown = null;
+  try { appendAfterGenesis(missing, fields); } catch (e) { thrown = e.message; }
+  ok(thrown === "the chain has no genesis yet" && !fs.existsSync(missing), "appendAfterGenesis throws the chain has no genesis yet and creates no file");
+  const real = path.join(dir, "real.jsonl");
+  seedGenesis(real);
+  ok(hasGenesis(real), "hasGenesis is true once the first line is a genesis");
+
+  const ask = (socketPath, obj) => new Promise((resolve, reject) => {
+    const c = net.connect(socketPath, () => c.write(`${JSON.stringify(obj)}\n`));
+    c.setEncoding("utf8");
+    c.on("data", (t) => { c.end(); resolve(JSON.parse(t)); });
+    c.on("error", reject);
+  });
+  const logPath = path.join(dir, "late.jsonl");
+  const socketPath = path.join(dir, "g.sock");
+  const logSocket = startLogSocket({ socketPath, logPath });
+  await logSocket.listening;
+  try {
+    eq(JSON.stringify(await ask(socketPath, fields)), JSON.stringify({ error: "the chain has no genesis yet" }), "before a genesis the log socket answers the error");
+    ok(!fs.existsSync(logPath), "...and appends nothing");
+    seedGenesis(logPath);
+    const reply = await ask(socketPath, fields);
+    eq(reply.seq, 2, "after a genesis is written the log socket appends as on 0.9.0 (seq 2)");
+    eq(readEntries(logPath).at(-1).data.source, "box", "...with data.source box");
+  } finally {
+    await logSocket.close();
+  }
+
+  // the proxy, with the decide function runSandbox uses
+  const policy = loadPolicy(JSON.stringify({ version: 1, sandbox: {} }));
+  const runner = await startEcho();
+  const endpoints = [{ runner: "fake", host: "127.0.0.1", port: runner.port }];
+  const proxyLog = path.join(dir, "proxy.jsonl");
+  const records = [];
+  const proxySocket = path.join(dir, "px.sock");
+  const proxy = startProxy({
+    socketPath: proxySocket,
+    decide: makeDecide({ policy, endpoints, logPath: proxyLog, lockdownNow: () => false }),
+    record: (r) => {
+      records.push(r);
+      try { appendAfterGenesis(proxyLog, { kind: "egress", stage: "controller", role: "session", tool: null, target: r.target, decision: r.decision, reason: r.reason, ...(r.data ? { data: r.data } : {}) }); } catch { /* nothing before a genesis */ }
+    },
+  });
+  await proxy.listening;
+  const settled = async (n) => { for (let i = 0; i < 100 && records.length < n; i++) await new Promise((r) => setTimeout(r, 20)); };
+  try {
+    const before = await exchange(proxySocket, `CONNECT 127.0.0.1:${runner.port} HTTP/1.1\r\n\r\n`);
+    const body = "kukulu egress: no flight has started in this project";
+    eq(before, `HTTP/1.1 403 Forbidden\r\nContent-Type: text/plain\r\nContent-Length: ${body.length}\r\nConnection: close\r\n\r\n${body}`, "before a genesis the proxy answers 403 to an allowed runner endpoint, with the no-flight body");
+    await new Promise((r) => setTimeout(r, 100));
+    ok(records.length === 0 && !fs.existsSync(proxyLog), "...record was not called and the log is absent");
+    seedGenesis(proxyLog);
+    const after = await exchange(proxySocket, `CONNECT 127.0.0.1:${runner.port} HTTP/1.1\r\n\r\n`, { then: { send: "hi" }, until: /hi$/ });
+    like(after, /^HTTP\/1\.1 200 Connection Established/, "after a genesis the proxy allows the runner endpoint");
+    await settled(1);
+    await new Promise((r) => setTimeout(r, 100));
+    const egress = readEntries(proxyLog).at(-1);
+    eq(egress.kind + "|" + egress.decision, "egress|allowed", "...and records the egress entry");
+    // the archive moves the log away: the policy still decides, and nothing is recorded
+    const moved = path.join(dir, "moved.jsonl");
+    fs.renameSync(proxyLog, moved);
+    const count = records.length;
+    const still = await exchange(proxySocket, `CONNECT 127.0.0.1:${runner.port} HTTP/1.1\r\n\r\n`, { then: { send: "hi" }, until: /hi$/ });
+    like(still, /^HTTP\/1\.1 200 Connection Established/, "once a genesis was seen the proxy still decides by the policy after the log is moved away");
+    await settled(count + 1);
+    await new Promise((r) => setTimeout(r, 100));
+    ok(!fs.existsSync(proxyLog), "...and records nothing");
+  } finally {
+    await proxy.close();
+    await runner.close();
+  }
+}
 
 // ---------------------------------------------------------------- the entry script waits for ready (P0-05)
 
