@@ -1769,4 +1769,65 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
   });
 }
 
+// ---------------------------------------------------------------- a submission that hides survivors (P1-07)
+
+{
+  const survivorRepo = ({ round = 0, verdict = "CHANGES REQUESTED", review = { round: round + 1, mutantsRun: 4, mutantsSurvived: 2 } } = {}) => {
+    const repo = reviewableRepo({ round, verdict });
+    setState(repo, { review });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: mutants counted"]);
+    return repo;
+  };
+  const stateOf = (repo) => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  const MUTANT = { ...FIX, title: "Kill the survivor", source: "mutation" };
+  const TEXT = '2 mutant(s) survived in this review and no fix task has source "mutation". A task written because a mutant survived has source "mutation", whatever else you also found by reading. Correct the sources and resubmit; if none of your tasks comes from a survivor, resubmit with survivorsReviewed: true';
+
+  {
+    const repo = survivorRepo();
+    const before = ["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX] });
+      eq(r.error, TEXT, "survivors and no mutation task are refused with the text");
+      eq(["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]), before + "|" + head, "...with REVIEW.md, PLAN.md, PROGRESS.md and HEAD unchanged");
+      eq(stateOf(repo).review.mutantsSurvived, 2, "...and state.review kept");
+      const ok1 = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX, MUTANT] });
+      ok(!ok1.error, "the same submission is accepted with one mutation task");
+      eq("review" in stateOf(repo), false, "state.review is reset after a CHANGES REQUESTED submission");
+    });
+  }
+  {
+    const repo = survivorRepo();
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: true });
+      ok(!r.error, "...and with survivorsReviewed: true" + (r.error ? `: ${r.error}` : ""));
+    });
+  }
+  {
+    const repo = survivorRepo({ round: 2 });
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX] });
+      ok(!r.error, "no refusal past mutationFixRounds" + (r.error ? `: ${r.error}` : ""));
+    });
+  }
+  {
+    const repo = survivorRepo({ verdict: "APPROVED" });
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "APPROVED" });
+      ok(!r.error, "no refusal with an APPROVED verdict" + (r.error ? `: ${r.error}` : ""));
+      eq("review" in stateOf(repo), false, "state.review is reset after an APPROVED one");
+    });
+  }
+  {
+    const repo = survivorRepo();
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: "yes" });
+      eq(r.error, "survivorsReviewed must be a boolean", "survivorsReviewed: \"yes\" is refused as not a boolean");
+      eq(git(repo, ["rev-parse", "HEAD"]), head, "...before anything is written");
+    });
+  }
+}
+
 finish();

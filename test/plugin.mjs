@@ -273,6 +273,7 @@ like(read("skills/pull-feedback/SKILL.md"), /how many items came from each/, "..
   like(rb, /failedCommands/, "...by reading failedCommands");
   like(rb, /inconclusive/, "...and treating an inconclusive result as a survivor");
   like(rb, /lastReviewCommit/, "review-build scopes later rounds to the diff since lastReviewCommit (project-c F-16)");
+  like(rb, /survivorsReviewed/, "the review-build skill states the survivor rule");
   like(rb, /at least three/, "...sweeps a surviving file with at least three further mutations");
   like(rb, /one R-task per file/, "...and queues one R-task per file");
   like(rb, /## Notes/, "...putting out-of-diff survivors under ## Notes");

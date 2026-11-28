@@ -456,11 +456,14 @@ Record a verdict. Call it exactly once per review. It is all-or-nothing: if its 
   ],
   "unblock": [                     // CHANGES REQUESTED only
     { "id": "P2-04", "reason": "the API does exist; see SPEC §6" }
-  ]
+  ],
+  "survivorsReviewed": true        // optional boolean; see the survivor refusal below
 }
 ```
 
 `unblock` also accepts bare id strings, which get a default reason.
+
+**Surviving mutants.** `kukulu_mutate` counts, in `state.review`, the mutants that survived the review in progress. When `CHANGES REQUESTED` is submitted for a review at or below `review.mutationFixRounds`, that count is above zero and no task has `source: "mutation"`, the call is refused before any write: `<n> mutant(s) survived in this review and no fix task has source "mutation". A task written because a mutant survived has source "mutation", whatever else you also found by reading. Correct the sources and resubmit; if none of your tasks comes from a survivor, resubmit with survivorsReviewed: true`. `survivorsReviewed` must be a boolean (`survivorsReviewed must be a boolean` otherwise) and is ignored in every other case; the server never relabels a source. A submission with either verdict removes `state.review`, in the commit it already makes.
 
 **Does, for `APPROVED`:** records the verdict, appends an entry to `state.rounds` (with `sources: { review: 0, mutation: 0, blocked: 0 }`), commits `REVIEW.md` as `review: round N approved`, and pushes the branch per `policies.push`.
 

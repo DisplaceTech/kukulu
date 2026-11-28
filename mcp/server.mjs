@@ -4585,7 +4585,8 @@ function ordinal(n) {
   return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 }
 
-function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
+function reviewSubmit({ verdict, tasks = [], unblock = [], survivorsReviewed } = {}) {
+  if (survivorsReviewed !== undefined && typeof survivorsReviewed !== "boolean") throw new ToolError("survivorsReviewed must be a boolean");
   requireGate("review");
   // A crashed kukulu_mutate must not leave a mutated file under review.
   const recovered = recoverMutation();
@@ -4610,6 +4611,7 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
   if (verdict === "APPROVED") {
     if (tasks.length || unblock.length) throw new ToolError("an APPROVED verdict cannot carry fix tasks or unblocks");
     st.reviewed = true; st.verdict = "APPROVED";
+    delete st.review;
     st.rounds = [...st.rounds, { round: N, fixTasks: 0, unblocked: 0, verdict: "APPROVED", sources: { review: 0, mutation: 0, blocked: 0 }, at: new Date().toISOString() }];
     const crPaths = cleanroomPaths(st);
     const sha = withRollback([P.review, P.state, ...crPaths], () => {
@@ -4633,6 +4635,11 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
     throw new ToolError(
       `round ${N} is past review.mutationFixRounds=${c.review.mutationFixRounds}: a surviving mutant is advisory now. Put it under \`## Notes\` in REVIEW.md (the summarizer carries it) and resubmit; if the survivor shows a SPEC requirement is untested, resubmit it as source "review" naming that requirement.`,
     );
+  }
+  // A survivor the reviewer saw must be named: a submission whose review had surviving mutants and no task sourced
+  // "mutation" hides them, unless the reviewer says none of its tasks comes from one. The server never relabels a source.
+  if (N <= c.review.mutationFixRounds && st.review?.round === N && st.review.mutantsSurvived > 0 && survivorsReviewed !== true && !tasks.some((t) => t.source === "mutation")) {
+    throw new ToolError(`${st.review.mutantsSurvived} mutant(s) survived in this review and no fix task has source "mutation". A task written because a mutant survived has source "mutation", whatever else you also found by reading. Correct the sources and resubmit; if none of your tasks comes from a survivor, resubmit with survivorsReviewed: true`);
   }
   const sources = Object.fromEntries(FIX_SOURCES.map((x) => [x, tasks.filter((t) => t.source === x).length]));
   const ids = tasks.map((_, i) => `R${N}-${String(i + 1).padStart(2, "0")}`);
@@ -4682,6 +4689,7 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
     const trail = st.rounds.filter((r) => r.verdict === "CHANGES REQUESTED").map((r) => r.fixTasks + r.unblocked).join(" → ");
 
     st.round = N; st.implemented = false; st.reviewed = true; st.verdict = "CHANGES REQUESTED";
+    delete st.review;
     if (N > c.maxRoundsHard) {
       st.halted = `review round ${N} exceeds the hard cap maxRoundsHard=${c.maxRoundsHard} (findings per round: ${trail}); a human must decide whether to continue: call kukulu_flight_options({ maxRoundsHard: ${N}, resume: true })`;
       st.haltCap = { cap: "maxRoundsHard", round: N };
@@ -5939,7 +5947,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_review_submit",
-    description: "Record a review verdict. APPROVED commits REVIEW.md. CHANGES REQUESTED assigns R<N>-<nn> ids, appends '## Review fixes (round N)' to PLAN.md, appends checkbox lines to PROGRESS.md, resets unblocked tasks along with every task skipped because of them (reopenedDependents), and commits 'review: round N'.",
+    description: "A review in which mutants survived (counted by kukulu_mutate) is refused when CHANGES REQUESTED carries no task with source \"mutation\" within review.mutationFixRounds, unless survivorsReviewed is true. Record a review verdict. APPROVED commits REVIEW.md. CHANGES REQUESTED assigns R<N>-<nn> ids, appends '## Review fixes (round N)' to PLAN.md, appends checkbox lines to PROGRESS.md, resets unblocked tasks along with every task skipped because of them (reopenedDependents), and commits 'review: round N'.",
     inputSchema: S({
       verdict: { type: "string", enum: ["APPROVED", "CHANGES REQUESTED"] },
       tasks: {
@@ -5952,6 +5960,7 @@ const TOOLS = [
         }, ["title", "goal", "files", "tests", "source"]),
       },
       unblock: { type: "array", items: S({ id: { type: "string" }, reason: { type: "string" } }, ["id"]) },
+      survivorsReviewed: { type: "boolean", description: "set true only when mutants survived in this review and none of your tasks comes from one; otherwise a review with survivors needs a task with source \"mutation\"" },
     }, ["verdict"]),
     fn: reviewSubmit,
   },
