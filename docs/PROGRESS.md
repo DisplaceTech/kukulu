@@ -29,7 +29,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-02 activate: "shape"
 - [x] P2-03 The shape check in kukulu_next
 - [x] P2-04 A runner that rejects or drops the harness's request halts the flight
-- [~] P2-05 The agent file names the served id
+- [x] P2-05 The agent file names the served id
 - [ ] P2-06 session: what the session will send
 - [ ] P2-07 A runner's effort level
 - [ ] P2-08 Phase 2 end: push and record the manual checks
@@ -170,3 +170,7 @@ activateRunner: for activate shape, after a successful warm probe and unless an 
 ### P2-04 — 78a7465
 
 activateRunner returns error + reason for a rejected shape (shape {ok:false, ms}) and for ok-but-delivered:false (shape {ok:true, toolUse:true, delivered:false, ms, checkedAgainst}), using the exact texts of SPEC A-03; both flow through the existing failed-activation path (timeline record, chore: stage end, activateFailures, resumable). operations.md Halts now says Eight things halt a flight and documents the two halts; mcp-tools and the TOOLS description updated. docs/local-runners.md's two named sections are P5-01's.
+
+### P2-05 — 05a5d7b
+
+renderAgentFile writes the served id as model for a role whose runner is neither null nor anthropic; everything else keeps the model string. Files written by 0.9.0 are reported stale by agentsStale and rewritten by sync. Docs: routing.md (served id and claude-code-router paragraphs), mcp-tools.md agents_sync; the P0-02 changelog line reworded in place under Changed. Template unchanged.
