@@ -16,7 +16,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-09 stop --remove-home, and the integration step leaves no volume
 - [x] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
 - [x] P0-11 Phase 0 end: push and record the manual checks
-- [ ] P1-01 Three notes on the logger
+- [x] P1-01 Three notes on the logger
 - [ ] P1-02 A usage record's round is its stage's round
 - [ ] P1-03 General-mode usage after an archive
 - [ ] P1-04 toolMs and longestToolMs in the usage record
@@ -117,3 +117,7 @@ Manual check: NOT VERIFIED (human):
 (1) on Linux with a real engine, in a throwaway copy of a clean-room project, `node scripts/sandbox.mjs run`, then the flight controller, passes its first gate with the genesis at entry 1 (this also shows the genesis commit works while the container holds the project mount);
 (2) `KUKULU_SANDBOX_IT=1 node test/sandbox.mjs` passes and leaves no `kukulu-<id>-home` volume;
 (3) `ps` during a run shows no credential value.
+
+### P1-01 — 0bd4899
+
+usageFromClaudeCode builds a position Map and a last-row-by-requestId Map once; excludeMetrics(root) adds .kukulu/metrics/ to the exclude file when the directory is first created (handles a .git file via gitdir and commondir; failures ignored); comments reworded so the file holds no macron letter. Record for agent-full unchanged. test/cleanroom.mjs untouched (its assertions passed). Note: the logger's hash changes, so genesis recorded by 0.9.0 fails gate check 3 (already in the changelog).
