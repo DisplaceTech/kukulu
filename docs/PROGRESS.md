@@ -1,7 +1,7 @@
 # Kūkulu 0.9.1 build progress
 
-Branch: (set by implement)
-Started: (set by implement)
+Branch: build/2026-11-28
+Started: 2026-11-28T02:44:08.730Z
 
 ## Tasks
 

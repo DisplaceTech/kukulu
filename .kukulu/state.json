@@ -14,9 +14,10 @@
     "archive": true,
     "finalize": "ready",
     "mergeMethod": "merge",
-    "syncBase": true
+    "syncBase": true,
+    "metrics": true
   },
-  "signing": null,
+  "signing": "on",
   "rounds": [],
   "archived": {
     "slug": "v0-9-0",
@@ -49,5 +50,8 @@
       "name": "claude-code",
       "version": "2.1.332"
     }
-  ]
+  ],
+  "cleanroom": {
+    "mode": "general"
+  }
 }
