@@ -663,6 +663,19 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
   ok(cleanroom.includes("policies.holdUnclassified"), "cleanroom.md names policies.holdUnclassified");
 }
 {
+  const ops = read("docs/operations.md");
+  ok(ops.includes("claude plugin update <plugin>@<marketplace>") && ops.includes("https://code.claude.com/docs/en/discover-plugins"), "operations.md gives the plugin update command");
+  const archived = ops.slice(ops.indexOf("## Reviewing an archived flight"));
+  ok(ops.includes("## Reviewing an archived flight") && /REVIEW-independent\.md/.test(archived) && /Do not call kukulu_review_submit/.test(archived), "...has a section on reviewing an archived flight that names REVIEW-independent.md and says not to call kukulu_review_submit");
+  const leaves = ops.slice(ops.indexOf("## What the flight leaves behind"));
+  ok(leaves.includes("`.kukulu-scratch/`") && leaves.includes("`.claude/kukulu-permissions.json`"), "...lists .kukulu-scratch/ and .claude/kukulu-permissions.json among what a flight leaves behind");
+  const readme = read("README.md");
+  const mode = /in a session in `acceptEdits`, `auto` or `bypassPermissions` the session's mode applies and the agent file's is ignored/;
+  ok(mode.test(ops) && mode.test(readme), "both files say a session's mode overrides an agent file's permissionMode");
+  ok(/^## Upgrading to 0\.9\.1$/m.test(readme) && readme.indexOf("## Upgrading to 0.9.1") > readme.indexOf("## Upgrading to 0.9.0"), "README has a 0.9.1 upgrade section, after the 0.9.0 one");
+  ok(/The server exposes twenty-seven tools\./.test(readme), "README still says twenty-seven tools");
+}
+{
   const swap = read("templates/runners/llama-swap.example.yaml");
   like(swap.split("\n")[1], /Checked against llama-swap v\d+/, "the llama-swap template names the release it was checked against");
   ok(/persistent: true/.test(swap) && /swap: true/.test(swap) && /swap: false/.test(swap), "...has a persistent group and a swapping group");

@@ -28,7 +28,7 @@ The review-loop bounds are the only options. "max review rounds N" (or "maximum 
 
 On a project's first flight, every stage runs on the plugin's own `kukulu:<role>` agent, with the routed model passed as an alias. The generated `kukulu-<role>` agents land in a `.claude/agents` directory this session created, and Claude Code loads a new agents directory only in the next session. `kukulu_next` names the plugin agent outright, so this is quiet. One difference matters: plugin agents ignore `permissionMode`, so the first flight's stages run under your session's own permission mode. Start the session in `acceptEdits` mode, or a stage may be refused the `Write` tool and fall back to writing files with a shell heredoc. From the second flight on, the generated agents carry the routed `effort` and `permissionMode` themselves.
 
-An implementer that hits a permission prompt sits there until the guard's cap trips, hours later, having done nothing. The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which covers file edits.
+An implementer that hits a permission prompt sits there until the guard's cap trips, hours later, having done nothing. The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which covers file edits. What Claude Code's documentation says of a subagent's `permissionMode` (read 2026-11-27, [sub-agents](https://code.claude.com/docs/en/sub-agents), not tried here): in a session in `acceptEdits`, `auto` or `bypassPermissions` the session's mode applies and the agent file's is ignored.
 
 MCP tool calls need one allow rule, since a subagent's permission mode does not cover them:
 
@@ -192,6 +192,25 @@ A repository usually runs more than one flight. Three things make the second one
 **Edit the spec.** After an archive, `kukulu_next` reports `done` ("flight `<slug>` is archived in `docs/flights/<slug>`") for as long as `docs/SPEC.md` is byte-identical to the archived copy. Edit it for the next flight and `kukulu_next` returns `plan` again.
 
 `CLAUDE.md` outlives a flight. The planner creates it under 150 lines, but for the next flight it adds or replaces one `## Flight <slug> notes` section and leaves other flights' sections alone, merging only flight-agnostic facts into the shared sections. `/kukulu:pull-feedback` reads `docs/flights/*/feedback.jsonl` as well as the live log, so friction from archived flights is not lost. When a flight halts on a round cap, the halt message names the call that lifts it: `kukulu_flight_options({ …, resume: true })` (see [Halts](#halts)).
+
+## The installed version
+
+The plugin a flight runs is the installed one, read from Claude Code's plugin cache, not the checkout you may have open. `kukulu_status` reports its version, and `METRICS.json`'s `plugin` records the version that ran the flight, so a flight's own file says which behavior it had. Updating is a command of Claude Code's: `claude plugin update <plugin>@<marketplace>` in your shell, for this plugin `claude plugin update kukulu@displacetech` ([discover-plugins](https://code.claude.com/docs/en/discover-plugins), read 2026-11-27; the page says there is no command that updates every plugin at once). The server makes no network request and checks nothing here: nothing tells a running flight that a newer plugin exists.
+
+One real case, with no project named: four flights ran on 0.8.1 twelve days after 0.9.0 was released, so none of 0.9.0's behavior applied to them. Look at `kukulu_status`'s version before a long flight.
+
+## Reviewing an archived flight
+
+After an archive `kukulu_next` reports `done` until `docs/SPEC.md` changes, so there is no stage to run a review again. For a second opinion on a finished tree, delegate to the `kukulu-reviewer` agent in an ordinary session with this prompt, replacing `<slug>`:
+
+```text
+Review the work in this repository against the archived flight docs/flights/<slug>/.
+Read docs/flights/<slug>/SPEC.md and docs/flights/<slug>/PLAN.md as the flight's own
+spec and plan, and review the tree as it stands against them. Write your findings to
+docs/flights/<slug>/REVIEW-independent.md. Do not call kukulu_review_submit.
+```
+
+This changes no state and is not part of the flight's record: the file is a note beside the archive, `kukulu_review_submit` is never called, and no verdict, round or timeline entry is written. Commit the file yourself if you want to keep it. A tool for this would be a new one with its own state, and none exists.
 
 ## Signing
 
