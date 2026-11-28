@@ -20,7 +20,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-02 A usage record's round is its stage's round
 - [x] P1-03 General-mode usage after an archive
 - [x] P1-04 toolMs and longestToolMs in the usage record
-- [ ] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
+- [x] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
 - [ ] P1-06 Mutant counters
 - [ ] P1-07 kukulu_review_submit refuses a submission that hides survivors
 - [ ] P1-08 kukulu_next rewrites the archived metrics after the summarizer
@@ -133,3 +133,7 @@ Logger: general-mode write rule (a) docs/kukulu.json present or (b) state.archiv
 ### P1-04 — 682b731
 
 USAGE_KEYS now seventeen; LEGACY_USAGE_KEYS (fifteen) accepted when neither new key is present; one-of-two names the missing key. Adapter computes the union and the longest of tool intervals (use row ts to first later result row; unanswered or untimed skipped). Fixture tool-waits.jsonl (47000/40000) with README. Existing assertions changed: test/metrics.mjs key list, example, agent-full and controller expected records; test/sandbox.mjs field list. test/attest.mjs unchanged (fifteen-key helper still valid). Docs metrics.md and cleanroom.md updated.
+
+### P1-05 — e72eadb
+
+buildMetrics: roles gain stageSeconds, toolSeconds, longestToolSeconds, otherSeconds (sumOf now counts numbers only, so 0.9.0 records read as absent). compareMetrics USAGE_ROWS gain four rows labelled stage seconds, tool wait, longest tool wait, other; absent field prints not recorded, null prints n/a. Fixtures: tool-wait.inputs.json (new), v0-8-0.expected.json (+4 nulls per role), compare.expected.txt/json and compare-trees.expected.txt (verified: 20 added rows, all not recorded). Next tasks that touch compare output must keep the 17/21 column padding (a-column is now 12 wide because of 'not recorded'). Hook note: pre-commit end-of-file fixer trims a doubled trailing newline when appending before finish().
