@@ -1,8 +1,8 @@
 {
-  "round": 0,
-  "implemented": true,
-  "reviewed": false,
-  "verdict": null,
+  "round": 1,
+  "implemented": false,
+  "reviewed": true,
+  "verdict": "CHANGES REQUESTED",
   "summarized": false,
   "halted": null,
   "preexistingUntracked": [],
@@ -18,7 +18,21 @@
     "metrics": true
   },
   "signing": "on",
-  "rounds": [],
+  "rounds": [
+    {
+      "round": 1,
+      "fixTasks": 3,
+      "unblocked": 0,
+      "verdict": "CHANGES REQUESTED",
+      "nonConverging": false,
+      "sources": {
+        "review": 1,
+        "mutation": 2,
+        "blocked": 0
+      },
+      "at": "2026-11-28T16:01:10.490Z"
+    }
+  ],
   "archived": {
     "slug": "v0-9-0",
     "dir": "docs/flights/v0-9-0",

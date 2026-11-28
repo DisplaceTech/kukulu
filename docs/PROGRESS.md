@@ -65,6 +65,9 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-07 The external links
 - [x] P5-08 Release 0.9.1
 - [x] P5-09 Phase 5 end: push and record the manual checks
+- [ ] R1-01 The comparison's floor line counts unparsed, error and invalid only
+- [ ] R1-02 rolesUsage's last-stop key is tested in both copies
+- [ ] R1-03 survivorsReviewed false and the hold's twenty-entry cut are tested
 
 ## Log
 
