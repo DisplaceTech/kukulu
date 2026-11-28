@@ -81,7 +81,7 @@ Every task that was skipped because of it comes back too, transitively. A depend
 
 ## Halts
 
-Six things halt a flight on purpose.
+Eight things halt a flight on purpose.
 
 **Owner action needed.** When the review finds nothing wrong and the only open item is a task blocked on something only you can do, the reviewer calls `kukulu_run_halt` with `owner action needed: <task id>: <what you must do>` instead of a verdict. Do what it says, then call `kukulu_run_resume({ reason })`; the next `kukulu_next` is the review stage again, and the reviewer unblocks the task with your answer.
 
@@ -103,6 +103,10 @@ To continue anyway, make the call the halt message names: `kukulu_flight_options
 To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what you fixed>" })` (or tell `/kukulu:go-flight` `resume: <what you fixed>`). It clears the halt and commits `chore: run resumed`; it refuses while the tree is dirty or a stream worktree exists. A stream-merge halt is cleared the same way, after you merge or delete the stream's branch.
 
 **A runner that does not serve its model.** When a role's runner has `activate: "warm"` and the one-token request `kukulu_next` sends before the stage does not succeed within `activateTimeoutMs`, the stage does not start. `kukulu_next` returns `halt` with `runner <name> did not serve <served id> within <N> ms (<error>). It serves: <ids>. Fix the runner or the routing, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, records the failed `activate` in the timeline and commits `chore: stage end`. Fix the runner (load the model, correct `servedAs`), then call `kukulu_run_resume`; the next `kukulu_next` probes again.
+
+**A runner that rejects the harness's requests.** When a role's runner has `activate: "shape"` and, after it served the one-token request, rejects a request shaped like the harness's own (a chat template that refuses a system message after a user message, for one), the stage does not start. `kukulu_next` returns `halt` with `runner <name> answered a one-token request for <served id> but rejected a request shaped like the harness's (<error>). No stage can run on it as it is served now. See "When the runner rejects the harness's requests" in docs/local-runners.md, fix the runner, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, records the failed `activate` (with `shape: { ok: false, ms }`) and counts `activateFailures`. Fix the runner and call `kukulu_run_resume`; the next `kukulu_next` runs the shape check again.
+
+**A runner that drops a later system message.** The same check halts a flight when the runner accepts the request but the reply does not carry the code sent in the system message that follows the first user message: the model's chat template dropped it, with no error, so a stage on it would lose the harness's later instructions silently. The halt reason says so and names "When the runner drops a later system message" in `docs/local-runners.md`; the record carries `shape.delivered: false`. Fix the template, then `kukulu_run_resume`; the shape check runs again.
 
 **A stream merge conflict.** When a parallel stream's branch conflicts on merge, `kukulu_stream_finish` aborts the merge, keeps the stream's branch and worktree, and halts with the conflicting paths in the reason. Kūkulu cannot guess a merge. See [Parallel streams](#parallel-streams) for the recovery.
 

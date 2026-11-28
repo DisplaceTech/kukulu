@@ -17,6 +17,7 @@ All notable changes to this plugin. Format follows
 - `runner-probe.mjs --shape` sends one request shaped like the harness's own and reports whether the runner accepted it, called the tool and returned the code (A-01, patent pending).
 - `activate: "shape"` is accepted on a runner and validated like `"warm"`; it warms the model as `"warm"` does (A-02).
 - With `activate: "shape"`, `kukulu_next` checks once per runner and served id that the runner accepts the harness's request shape (A-03, patent pending).
+- A runner that rejects the harness's request shape, or drops a system message that follows a user message, halts the flight before the stage (A-03, patent pending).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

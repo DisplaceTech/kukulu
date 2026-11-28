@@ -1405,6 +1405,45 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
       eq((n.streams ?? []).length + "|" + shapeCalls(probe), "2|1", "a wave checks once");
     }, { env });
   }
+  // the two halts of the shape check (P2-04)
+  {
+    const TOKEN = "SHAPE-TOKEN-MARKER-4c7e";
+    const counts = (repo) => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+    const REJECT = "HTTP 400: Unable to generate parser for this template. Jinja Exception: System message must be at the beginning.";
+    {
+      const { repo, probe, env } = await warm({ activate: "shape", tokenEnv: "SPARK_TOKEN" });
+      probe.shapeAnswers([{ ok: false, status: 400, ms: 31, error: REJECT }, { ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+      openPlan(repo);
+      await withServer(repo, async ({ call }) => {
+        const n = await call("kukulu_next");
+        eq(n.stage + "|" + n.reason, `halt|runner spark answered a one-token request for qwen38-27b but rejected a request shaped like the harness's (${REJECT}). No stage can run on it as it is served now. See "When the runner rejects the harness's requests" in docs/local-runners.md, fix the runner, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, "a rejected shape halts with the text");
+        const rec = timelineOf(repo).find((r) => r.event === "activate");
+        eq(rec.ok + "|" + JSON.stringify(rec.shape), 'false|{"ok":false,"ms":31}', "...writes an activate record with ok false and shape { ok: false, ms }");
+        eq(counts(repo).activateFailures, 1, "...and counts activateFailures");
+        eq((await call("kukulu_status")).activateSeconds.spark ?? 0, 0, "a failed shape adds nothing to activateSeconds");
+        ok(!(readFile(repo, ".kukulu/state.json") + JSON.stringify(n) + (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl") : "")).includes(TOKEN), "neither halt's reason, record or feedback holds the token's value (rejected)");
+        eq((await call("kukulu_run_resume", { reason: "template fixed" })).resumed, true, "(setup) the halt is resumed");
+        const again = await call("kukulu_next");
+        eq(again.stage + "|" + shapeCalls(probe), "implement|2", "kukulu_run_resume clears it and the shape probe runs again");
+      }, { env: { ...env, SPARK_TOKEN: TOKEN } });
+    }
+    {
+      const { repo, probe, env } = await warm({ activate: "shape", tokenEnv: "SPARK_TOKEN" });
+      probe.shapeAnswers([{ ok: true, status: 200, ms: 900, reported: "qwen38-27b", toolUse: true, delivered: false, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }, { ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+      openPlan(repo);
+      await withServer(repo, async ({ call }) => {
+        const n = await call("kukulu_next");
+        eq(n.stage + "|" + n.reason, `halt|runner spark accepted a request shaped like the harness's for qwen38-27b, but the reply did not carry the code sent in a system message after the first user message: the runner's chat template drops such messages. A stage on it would lose the harness's later instructions without an error. See "When the runner drops a later system message" in docs/local-runners.md, fix the template, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, "an accepted, undelivered shape halts with the text");
+        const rec = timelineOf(repo).find((r) => r.event === "activate");
+        eq(rec.ok + "|" + rec.shape.delivered + "|" + rec.shape.toolUse, "false|false|true", "...and its record carries delivered false");
+        eq(counts(repo).activateFailures, 1, "...counting activateFailures");
+        ok(!(readFile(repo, ".kukulu/state.json") + JSON.stringify(n)).includes(TOKEN), "neither halt's reason, record or feedback holds the token's value (undelivered)");
+        await call("kukulu_run_resume", { reason: "template fixed" });
+        const again = await call("kukulu_next");
+        eq(again.stage + "|" + shapeCalls(probe), "implement|2", "...and after a resume the shape probe runs again");
+      }, { env: { ...env, SPARK_TOKEN: TOKEN } });
+    }
+  }
   {
     const { repo, probe, env } = await warm({ tokenEnv: "SPARK_TOKEN" });
     await withServer(repo, async ({ call }) => {
