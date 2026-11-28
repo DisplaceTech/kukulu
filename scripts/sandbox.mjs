@@ -12,6 +12,8 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { appendEntry, loadPolicy, lockdownActive, logPathFor, CleanroomError } from "../mcp/cleanroom.mjs";
 
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+// How often `run` asks the engine whether the container is up; fixed, not a tunable.
+const RUNNING_POLL_MS = 250;
 const USAGE = "usage: node scripts/sandbox.mjs doctor\n       node scripts/sandbox.mjs run [-- <harness arguments>]\n       node scripts/sandbox.mjs stop\n";
 
 /**
@@ -531,6 +533,9 @@ async function runSandbox({ root, pluginRoot, env, engineOption, harnessArgs, st
   const listeners = [controller, logSocket, proxy];
   await Promise.all(listeners.map((l) => l.listening));
   const runFile = path.join(runtimeDir, "run.json");
+  const readyFile = path.join(runtimeDir, "ready");
+  // A stale ready from an earlier run would let the entry script start the harness before this run's genesis.
+  fs.rmSync(readyFile, { force: true });
   fs.writeFileSync(runFile, `${JSON.stringify({ pid: process.pid, name: plan.name, startedAt: new Date().toISOString() })}\n`);
 
   const child = spawn(engine, containerArgs(plan), { stdio: "inherit", env });
@@ -539,17 +544,61 @@ async function runSandbox({ root, pluginRoot, env, engineOption, harnessArgs, st
   };
   process.on("SIGINT", onSignal);
   process.on("SIGTERM", onSignal);
-  const status = await new Promise((resolve) => {
+  let clientDone = false;
+  const exited = new Promise((resolve) => {
     child.on("error", (e) => {
       stderr.write(`cannot start ${engine}: ${e.message}\n`);
       resolve(1);
     });
     child.on("exit", (code) => resolve(code ?? 1));
+  }).then((code) => {
+    clientDone = true;
+    return code;
   });
+
+  // The genesis needs the running container (the boundary check inspects it), and the harness must not
+  // start before it exists, so the entry script waits for `ready` (SPEC S-01).
+  let up = false;
+  while (!clientDone && !up) {
+    const inspected = spawnSync(engine, ["inspect", plan.name], { encoding: "utf8", env });
+    if (inspected.status === 0) {
+      try {
+        up = JSON.parse(inspected.stdout)?.[0]?.State?.Running === true;
+      } catch {
+        up = false;
+      }
+    }
+    if (!up) await Promise.race([exited, new Promise((resolve) => setTimeout(resolve, RUNNING_POLL_MS))]);
+  }
+  let failed = false;
+  if (up && !clientDone) {
+    const genesisEnv = { ...env, KUKULU_PROJECT_DIR: root, KUKULU_SANDBOX: plan.name, KUKULU_SANDBOX_ENGINE: engine, KUKULU_SANDBOX_HOOKS_PATH: hooksEmpty };
+    delete genesisEnv.KUKULU_CONTROLLER_SOCKET;
+    const g = spawnSync(process.execPath, [path.join(pluginRoot, "mcp", "server.mjs"), "--genesis"], { encoding: "utf8", env: genesisEnv });
+    let result = null;
+    for (const l of (g.stdout || "").split("\n").filter((x) => x.trim())) {
+      try {
+        result = JSON.parse(l);
+      } catch {
+        // not the result line
+      }
+    }
+    if (!result) stderr.write(`sandbox run: the genesis step printed no result (exit ${g.status})\n`);
+    else if (result.ok === false) stderr.write(`sandbox run: ${result.error}\n`);
+    else if (result.genesis === null) stderr.write(`sandbox run: no flight to start: ${result.reason}\n`);
+    if (result?.ok && result.genesis) fs.writeFileSync(readyFile, `${result.genesis}\n`);
+    else {
+      failed = true;
+      spawnSync(engine, ["stop", plan.name], { encoding: "utf8", env });
+    }
+  }
+  const clientStatus = await exited;
+  const status = failed ? 1 : clientStatus;
   process.off("SIGINT", onSignal);
   process.off("SIGTERM", onSignal);
   await Promise.all(listeners.map((l) => l.close()));
   fs.rmSync(runFile, { force: true });
+  fs.rmSync(readyFile, { force: true });
   return status;
 }
 

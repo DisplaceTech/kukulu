@@ -18,6 +18,7 @@ All notable changes to this plugin. Format follows
 
 ### Fixed
 
+- A sandboxed flight started with `node scripts/sandbox.mjs run` has its genesis as entry 1 and passes its first gate (S-01, patent pending).
 - A 0.9.0 attestation bundle is kept as a test fixture and verifies unchanged on 0.9.1.
 
 ## [0.9.0] — 2026-11-14

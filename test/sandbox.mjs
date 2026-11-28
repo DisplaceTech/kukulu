@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner } from "./harness.mjs";
+import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner, testKeyFor } from "./harness.mjs";
 import net from "node:net";
 import { startControllerSocket, startLogSocket, startProxy, egressDecision, hostPortOf, planFor, containerArgs, projectIdFor, runtimeDirFor, main as sandboxMain } from "../scripts/sandbox.mjs";
 import { startBridge } from "../scripts/sandbox-entry.mjs";
@@ -391,7 +391,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     const code = sandboxMain(argv, {
       platform: "linux",
       cwd: repo,
-      env: { PATH: `${dockerDir}:${process.env.PATH}`, HOME: process.env.HOME, XDG_RUNTIME_DIR: "/run/user/1000", KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "", ...envExtra },
+      env: { PATH: `${dockerDir}:${process.env.PATH}`, HOME: process.env.HOME, XDG_RUNTIME_DIR: "/run/user/1000", KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "", KUKULU_CLEANROOM_KEY: testKeyFor(repo), ...envExtra },
       stdout: { write: (t) => out.push(t) },
       stderr: { write: (t) => err.push(t) },
     });
@@ -538,6 +538,93 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     eq(refused.code, 1, "run refuses a tag-only image");
     like(refused.err, /sandbox\.image/, "...with the policy loader's message on stderr");
     ok(!started(tagDocker), "...and nothing started");
+  }
+
+  // run writes the genesis once the container is running, then signals `ready` (P0-04)
+  {
+    const withOracle = (extra = {}, state = null) => {
+      const r = cleanroomRepo({ policy: policyText({ sandbox: { image: `kukulu-sandbox@${digest}`, mounts: [{ path: "tools/oracle", mode: "ro" }] }, ...extra }) });
+      writeFile(r, "tools/oracle/.keep", "");
+      if (state) setState(r, state);
+      return r;
+    };
+    const runtimeOf = (r) => path.join(xdg, "kukulu", projectIdFor(r));
+    const afterRun = (r) => readFile(ROOT, "test/fixtures/docker/inspect.json").replaceAll("__ROOT__", r).replaceAll("/opt/kukulu", ROOT).replaceAll("/run/user/1000/kukulu/0123456789abcdef", runtimeOf(r)).replaceAll("0123456789abcdef", projectIdFor(r)).replaceAll("sha256:" + "0".repeat(64), digest);
+    const dockerFor = (r, files = {}) => dockerWith({ "inspect-after-run.json": afterRun(r), ...files });
+    const logLines = (r) => (fs.existsSync(path.join(r, ".kukulu", "cleanroom", "log.jsonl")) ? fs.readFileSync(path.join(r, ".kukulu", "cleanroom", "log.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+
+    const r = withOracle();
+    const d = dockerFor(r, { "run-wait-ready": "" });
+    fs.mkdirSync(runtimeOf(r), { recursive: true });
+    fs.writeFileSync(path.join(runtimeOf(r), "ready"), "stale\n");
+    const first = await sandboxRun(r, d, ["run"]);
+    eq(first.code, 0, "run writes the genesis after the container starts" + (first.code === 0 ? "" : `: ${first.err}`));
+    const lines = calls(d).split("\n").filter(Boolean);
+    const runAt = lines.findIndex((l) => l.startsWith("run "));
+    const inspects = lines.map((l, i) => (l.startsWith("inspect ") ? i : -1)).filter((i) => i >= 0);
+    ok(runAt >= 0 && inspects.length >= 2 && inspects[0] < runAt && inspects[1] > runAt, "...the run line comes before any second inspect answer");
+    const atReady = fs.existsSync(path.join(d, "log-at-ready.jsonl")) ? fs.readFileSync(path.join(d, "log-at-ready.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
+    eq(atReady.length + "|" + atReady[0]?.kind, "1|genesis", "at the moment ready appears the log holds exactly one entry, the genesis");
+    ok(!fs.existsSync(path.join(d, "ready-timeout")), "a stale ready is removed before the container starts (the fake saw this run's ready, with the genesis already logged)");
+    ok(!fs.existsSync(path.join(runtimeOf(r), "ready")) && !fs.existsSync(path.join(runtimeOf(r), "run.json")), "ready and run.json are gone after run returns");
+
+    const d2 = dockerFor(r, { "run-wait-ready": "" });
+    const second = await sandboxRun(r, d2, ["run"]);
+    eq(second.code + "|" + logLines(r).filter((e) => e.kind === "genesis").length + "|" + fs.readFileSync(path.join(d2, "log-at-ready.jsonl"), "utf8").split("\n").filter(Boolean).length, "0|1|1", "a second run in the same project writes ready at once and appends no second genesis");
+
+    const halted = withOracle({}, { halted: "stopped by a test" });
+    const dh = dockerFor(halted, { "run-hold": "" });
+    const none = await sandboxRun(halted, dh, ["run"]);
+    eq(none.code, 1, "run with no flight to start exits 1");
+    like(none.err, /^sandbox run: no flight to start: stopped by a test/, "...saying why on stderr");
+    ok(calls(dh).split("\n").includes(`stop kukulu-${projectIdFor(halted)}`), "...after stopping the container");
+    ok(logLines(halted).length === 0, "...with no log file written");
+
+    const refused = withOracle({ runners: { locality: "local" } });
+    const dr = dockerFor(refused, { "run-hold": "" });
+    const ref = await sandboxRun(refused, dr, ["run"]);
+    like(ref.err, /^sandbox run: clean-room genesis refused: routing:/, "a refused genesis stops the container and prints the refusal");
+    ok(ref.code === 1 && calls(dr).split("\n").includes(`stop kukulu-${projectIdFor(refused)}`) && logLines(refused).length === 0, "...exit 1, stopped, nothing written");
+
+    const plain = withOracle();
+    const dp = dockerWith();
+    const exited = await sandboxRun(plain, dp, ["run"]);
+    ok(exited.code === 0 && logLines(plain).length === 0, "a container that exits before it runs gets no genesis");
+
+    // run, then kukulu_next over the controller socket
+    const live = withOracle();
+    const dl = dockerFor(live, { "run-hold": "" });
+    const flying = sandboxRun(live, dl, ["run"]);
+    const readyPath = path.join(runtimeOf(live), "ready");
+    const until = Date.now() + 30000;
+    while (!fs.existsSync(readyPath) && Date.now() < until) await new Promise((resolve) => setTimeout(resolve, 50));
+    const hash = fs.existsSync(readyPath) ? fs.readFileSync(readyPath, "utf8") : "";
+    ok(/^[0-9a-f]{64}\n$/.test(hash) && hash.trim() === logLines(live)[0]?.hash, "ready holds the genesis hash");
+    logCall(live);
+    const reply = await new Promise((resolve, reject) => {
+      const conn = net.connect(path.join(runtimeOf(live), "controller.sock"));
+      let buf = "";
+      conn.on("error", reject);
+      conn.on("connect", () => {
+        conn.write(`${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } })}\n`);
+        conn.write(`${JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "kukulu_next", arguments: {} } })}\n`);
+      });
+      conn.on("data", (c) => {
+        buf += c;
+        for (const l of buf.split("\n").filter(Boolean)) {
+          try {
+            const m = JSON.parse(l);
+            if (m.id === 2) { conn.destroy(); resolve(m); }
+          } catch {
+            // partial line
+          }
+        }
+      });
+    });
+    const next = JSON.parse(reply.result.content[0].text);
+    ok(next.gate?.ok === true && logLines(live)[0]?.kind === "genesis", "run, then kukulu_next over the controller socket, gives gate ok and a genesis at entry 1");
+    fs.writeFileSync(path.join(dl, "release"), "");
+    eq((await flying).code, 0, "...and run returns once the container is released");
   }
 }
 
@@ -906,7 +993,7 @@ if (process.env.KUKULU_SANDBOX_IT === "1" && dockerVersion.status === 0) {
       const code = await sandboxMain(["run", "--", "--exec", "sh", "-c", script], {
         platform: "linux",
         cwd: repo,
-        env: { ...process.env, XDG_RUNTIME_DIR: shortDir(), KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "" },
+        env: { ...process.env, XDG_RUNTIME_DIR: shortDir(), KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "", KUKULU_CLEANROOM_KEY: path.join(mkDir("kukulu-key-"), "ed25519.pem") },
         stdout: { write: () => {} },
         stderr: { write: (t) => err.push(t) },
       });

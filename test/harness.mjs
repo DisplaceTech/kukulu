@@ -312,11 +312,42 @@ case "$1" in
     exit 1 ;;
   run)
     # Record what the runtime directory (mounted at /run/kukulu) holds while the container "runs".
+    RT=""; WD=""; prev=""
     for a in "$@"; do
-      case "$a" in *:/run/kukulu|*:/run/kukulu:ro) a="\${a%%:ro}"; ls "\${a%%:/run/kukulu}" > "$D/runtime-listing.txt" 2>&1 ;; esac
+      case "$a" in *:/run/kukulu|*:/run/kukulu:ro) a="\${a%%:ro}"; RT="\${a%%:/run/kukulu}"; ls "$RT" > "$D/runtime-listing.txt" 2>&1 ;; esac
+      if [ "$prev" = "-w" ]; then WD="$a"; fi
+      prev="$a"
     done
-    if [ -f "$D/run-exit" ]; then exit "$(cat "$D/run-exit")"; fi
-    exit 0 ;;
+    # A container that is up answers inspect from inspect-after-run.json until it exits.
+    if [ -f "$D/inspect-after-run.json" ]; then cp "$D/inspect-after-run.json" "$D/inspect.json"; fi
+    waited() {
+      # wait up to 30 s for the file named by $1 (or for stop); 0 = found, 1 = stopped, 2 = timed out
+      n=0
+      while [ "$n" -lt 300 ]; do
+        if [ -f "$1" ]; then return 0; fi
+        if [ -f "$D/stopped" ]; then return 1; fi
+        sleep 0.1
+        n=$((n + 1))
+      done
+      return 2
+    }
+    finish() {
+      if [ -f "$D/inspect-after-run.json" ]; then rm -f "$D/inspect.json"; fi
+      if [ -f "$D/run-exit" ]; then exit "$(cat "$D/run-exit")"; fi
+      exit 0
+    }
+    if [ -f "$D/run-wait-ready" ]; then
+      waited "$RT/ready"; r=$?
+      if [ "$r" -eq 0 ]; then
+        if [ -f "$WD/.kukulu/cleanroom/log.jsonl" ]; then cp "$WD/.kukulu/cleanroom/log.jsonl" "$D/log-at-ready.jsonl"; else : > "$D/log-at-ready.missing"; fi
+      elif [ "$r" -eq 1 ]; then rm -f "$D/inspect.json"; exit 137
+      else : > "$D/ready-timeout"; rm -f "$D/inspect.json"; exit 1; fi
+    fi
+    if [ -f "$D/run-hold" ]; then
+      waited "$D/release"; r=$?
+      if [ "$r" -eq 1 ]; then rm -f "$D/inspect.json"; exit 137; fi
+    fi
+    finish ;;
   exec)
     if [ -f "$D/exec-output" ]; then cat "$D/exec-output"; exit 0; fi
     shift
@@ -329,7 +360,8 @@ case "$1" in
       esac
     done
     exit 1 ;;
-  stop|rm|volume) exit 0 ;;
+  stop) : > "$D/stopped"; exit 0 ;;
+  rm|volume) exit 0 ;;
 esac
 exit 1
 `,
