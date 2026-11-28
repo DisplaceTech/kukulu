@@ -2,6 +2,10 @@
 # Checked against llama-swap v272 (2026-11-10), docs/config.example.yaml.
 # A model id below is what a runner asks for: with match ["spark/"], the role
 # model spark/qwen38-27b is served as qwen38-27b (or name it in servedAs).
+# Controller note: keep the session's own model (ANTHROPIC_MODEL, and the haiku
+# variable) in a persistent group. A controller that shares a swap group with
+# a stage model made 22 swaps and 998 s of loading in one flight (2026-11-27);
+# see docs/local-runners.md, "The controller rule".
 ---
 # Seconds a model may take to become ready; keep it above the slowest cold load.
 healthCheckTimeout: 1800

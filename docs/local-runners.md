@@ -39,6 +39,8 @@ With a swapping layout there is one thing to watch. The probe makes the proxy lo
 
 Keep the controller and the harness's small-model calls on a model that stays resident: put it in a persistent group, then set the session's model (`ANTHROPIC_MODEL`) and the haiku variable (`ANTHROPIC_DEFAULT_HAIKU_MODEL`) to it, which also covers the background calls ([env-vars](https://code.claude.com/docs/en/env-vars)). The template's `resident-small` model is that model.
 
+What it cost, once: on 2026-11-27 a headless flight whose controller shared a swap group with its reviewer made 22 swaps in 38 minutes, 998 s of loading, for two reviewer attempts of about five minutes each. Kūkulu's own activation figure showed 112 s of it, because the load back lands in the controller's next request, which the activation does not time. In that headless flight the resident small model received no request at all. So the rule is: the controller on a model outside the stages' swap group, or both stage models resident. Nothing in the server can check it, because it does not know the proxy's groups.
+
 ## Timeouts
 
 Three limits must all be longer than the slowest load.
@@ -46,6 +48,8 @@ Three limits must all be longer than the slowest load.
 - `API_TIMEOUT_MS` is how long each API request attempt has to receive its response headers; the default is 600000 ms, 10 minutes ([env-vars](https://code.claude.com/docs/en/env-vars)). A request that waits behind a cold load needs more. The swapping flight of 2026-11-27 raised it to 900000, above its slowest load.
 - `MCP_TOOL_TIMEOUT` and the per-server `timeout` of `.mcp.json` bound a tool call ([env-vars](https://code.claude.com/docs/en/env-vars)). The plugin sets its own, 24 hours, so `kukulu_next`, which waits for the warm-up, is not cut off.
 - `activateTimeoutMs`, on the runner, bounds the warm-up request. It must be below the plugin's tool-call limit, and Kūkulu refuses a config where it is not.
+
+How long loads took, on one machine and one proxy (2026-11-27): 66 to 80 s for one 73 GB model, and 14 to 18 s for a 20B one. That is one machine, so `activateTimeoutMs` stayed at its default of 30 minutes; the figures are in `docs/spikes/P1-07.md`, and the default is yours to change.
 
 The proxy's own readiness timeout (llama-swap's `healthCheckTimeout`, the seconds to wait for a model to be ready) must exceed the load too, or the proxy gives up before the model answers.
 
@@ -92,6 +96,51 @@ A patched template is part of how a model was served. Pass the template file to 
 The second model, on the same date, had a template with no guard: its message loop handles only assistant, tool and user turns, so a later system message was dropped with no error. Asked for a tool call whose argument was given in that message, the model answered "which city?". Nothing in the request failed, so only a request that carries something in a later system message can show it, which is what `--shape` does: its reply carries the code the later message holds, and `delivered` in the probe's line is `true` when it does, `false` when the model called the tool without it, and `null` when it made no tool call. With `activate: "shape"` a `delivered` of `false` halts the flight before the stage.
 
 The patch for that template renders the later system message as a developer turn, in place, so the model sees it; load it with `--chat-template-file` and pass the file to `node scripts/model-identity.mjs` as above. The same template has two more faults that were read in its source and not exercised: it raises on an assistant message that has content, thinking and tool calls together, and it renders only a message's first tool call. A flight that depends on either has not been tried.
+
+## Effort
+
+On 2026-11-26, on the newer build (1.1.0-dev, commit `ed2153e`), the harness's first request failed with `400 reasoning_effort "high" is not supported by the chat template, supported levels: low, medium, xhigh`. Setting `CLAUDE_CODE_EFFORT_LEVEL=medium` in the session's environment got past it ([env-vars](https://code.claude.com/docs/en/env-vars)). The runner key `effort` ([routing.md](./routing.md#runners)) writes a level into the generated agent file of every role on that runner; whether the harness then sends it to such a runner was not tried. The documentation says an agent file's effort does not override the variable, so with the variable set, the variable decides ([model-config](https://code.claude.com/docs/en/model-config)).
+
+## Permission mode
+
+A local flight cannot use auto mode's check: it runs on Anthropic's side and does not run through a local endpoint. On 2026-11-26 one local flight waited 17,051 s at three permission prompts, all in the implementer: a compound `node --check … || node -e …` (437 s), a heredoc writing the commit message to `/tmp` (49 s), and a pipe into `xxd` (16,565 s). Those are the kinds of command to allow with a rule, or to expect a denial for.
+
+What Claude Code's documentation says, read on 2026-11-27 ([permissions](https://code.claude.com/docs/en/permissions), [sub-agents](https://code.claude.com/docs/en/sub-agents)), and none of the three statements was tried:
+
+- `dontAsk` denies a call that would otherwise prompt and still runs what an allow rule covers; `acceptEdits` is the mode both generated agent files carry, which covers file edits.
+- When the main conversation is in `acceptEdits`, `auto` or `bypassPermissions`, a subagent runs in that mode and its own `permissionMode` is ignored.
+- Settings files are watched, and most edits apply to the running session.
+
+A headless run (`claude -p`) denies where an interactive one would prompt, so a call no rule covers fails at once instead of waiting for a person. Kūkulu takes the mode and the allow rules only from the operator's global file, under `permissions` (`mode` is `default`, `acceptEdits` or `dontAsk`; `allow` is a list of rules; a profile's `permissions` replaces the global one key by key): `docs/kukulu.json` may not carry them, because the planner writes that file and an agent must not grant its own permissions. `kukulu_agents_sync` writes them into `.claude/settings.local.json` with the rule that lets an agent read the plugin's own files, records what it wrote in `.claude/kukulu-permissions.json`, and removes only what it wrote. A rule that allows every Bash command is refused. The three prompts above are what to name there, for example `Bash(npm test *)`, rather than a broader rule.
+
+Before a local flight, read the allow rules already in force (the project's `.claude/settings.local.json`, your user settings) and remove any broader than the flight needs. In a clean-room flight the guard still checks every call, and the sandbox is the boundary; neither depends on any of this.
+
+## Headless flights
+
+On 2026-11-26 and 27 a headless flight (`claude -p`) lost its planner, twice, in two projects: the harness stops background subagents ten minutes after the controller's last turn and exits 0. The documentation says a headless run "stops whatever is still running after 10 minutes of continuous idle waiting by default", and that `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` changes the cap, with `0` meaning no cap ([headless](https://code.claude.com/docs/en/headless), read 2026-11-27). Kūkulu sets the variable to `0`, so the ceiling is lifted, not raised: a stage runs for hours, and any finite ceiling stops one. `scripts/sandbox.mjs` puts it in the container's environment, and `kukulu_agents_sync` writes it into `.claude/settings.local.json`'s `env` when the file has no such key, keeping a value you set. `session.notes` says so when the server's own environment holds another value, and whether a value in that file reaches a running MCP server is not documented on the pages read, so the note says "if".
+
+A session ended by the ceiling writes no usage record for the stage it cut off, so that stage is listed under `totals.missing` in `METRICS.json` ([metrics.md](./metrics.md)).
+
+## Other things seen
+
+Each of these was seen once, on one machine, on 2026-11-26 or 27.
+
+- A thinking model's 32-token reply was all reasoning, while the warm probe, which asks for one token, still returned 200.
+- `--parallel 1` gave one slot, and cache evictions between requests were not counted.
+- The older build took `--no-mmap`; the newer build rejected it in favour of `--load-mode none` ([llama.cpp server README](https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md)).
+- A model newer than its server: the older build refused one with `missing tensor 'blk.64.ssm_conv1d.weight'`, while the newer build loaded it in 27 s. Both builds refused one Ollama blob with `unknown model architecture: 'gptoss'`.
+- The newer build's router mode was seen and not tried.
+
+## What has been tried
+
+| Server | Version | Date | What is known |
+|---|---|---|---|
+| `llama-server` | build 8245 | 2026-11-26 | Tried. A hand-written tool call worked. A Claude Code 2.1.332 tool loop worked with the patched template and failed without it |
+| `llama-server` | 1.1.0-dev, commit `ed2153e` | 2026-11-26 | Tried, with a second model: a tool loop worked with the same patch and the effort level set |
+| llama-swap in front of `llama-server` build 8245 | v272 | 2026-11-27 | Tried. Three models, one resident and two swapping; one-shot tool loops worked on all three; a flight planned and implemented on it |
+| vLLM | v0.20.1 and NVIDIA 25.11 on hand | 2026-11-26 | Not tried. [Reported](https://forums.developer.nvidia.com/t/claude-code-vllm-on-nvcr-io-nvidia-vllm/374787): older builds reject fields current Claude Code sends, with a fix mentioned for v0.23.0 |
+
+Ollama has no row, because no version was tried. [Its documentation](https://docs.ollama.com/integrations/claude-code) says it supports Claude Code and recommends a context of 64K or larger.
 
 ## A smoke test before a flight
 

@@ -626,8 +626,14 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
 {
   const page = read("docs/local-runners.md");
   const headings = page.split("\n").filter((l) => l.startsWith("## "));
-  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## The alias variables|## A runner with no token|## The context window|## The model name the runner is asked for|## When the runner rejects the harness's requests|## When the runner drops a later system message|## A smoke test before a flight", "docs/local-runners.md has its sections, in order, the two template sections under the titles the halts name");
+  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## The alias variables|## A runner with no token|## The context window|## The model name the runner is asked for|## When the runner rejects the harness's requests|## When the runner drops a later system message|## Effort|## Permission mode|## Headless flights|## Other things seen|## What has been tried|## A smoke test before a flight", "docs/local-runners.md has its sections, in order, the two template sections under the titles the halts name");
   ok(page.includes("## When the runner rejects the harness's requests\n") && page.includes("## When the runner drops a later system message\n"), "local-runners.md has the two template sections under the titles the halts name");
+  ok(page.includes("\n## Permission mode\n") && page.includes("\n## Headless flights\n"), "local-runners.md has the Permission mode and Headless flights sections");
+  const tried = page.slice(page.indexOf("## What has been tried")).split("\n").filter((l) => /^\| /.test(l) && !/^\| (Server|---)/.test(l));
+  ok(tried.length === 4 && tried.every((l) => l.includes("2026-11-2")), "...and the What has been tried table with a date in every row");
+  ok(!tried.some((l) => /ollama/i.test(l)), "it has no Ollama row");
+  const runnerTable = read("docs/routing.md");
+  ok(/\| `\.activate` \|[^\n]*"shape"/.test(runnerTable) && /\| `\.effort` \|/.test(runnerTable), "routing.md's runner table names shape and effort");
   ok(page.includes('activate: "shape"') && page.includes("--shape") && page.includes("session.notes"), "...names activate shape, --shape and session.notes");
   const hosts = new Set(["code.claude.com", "github.com", "forums.developer.nvidia.com", "docs.ollama.com"]);
   const foreign = [...page.matchAll(/https?:\/\/([^/\s)`'"<>]+)/g)].map((m) => m[1]).filter((h) => !hosts.has(h) && !/\.(example|invalid)$|^(127\.0\.0\.1|localhost)/.test(h) && !/^spark\.example/.test(h));
