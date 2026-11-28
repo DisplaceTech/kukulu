@@ -590,15 +590,18 @@ const untouched = (repo, head) => {
   await withServer(repo, async ({ call }) => {
     const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b", confirmKill: true });
     eq(r.killed, true, "a mutant only a constraint catches is killed by that rule");
-    like(r.verdict, /killed: constraint no-subtraction caught the mutation/, "...with a verdict naming the rule");
+    like(r.verdict, /killed: constraint no-subtraction caught the mutation/, "a mutant a constraint catches is killed as before, with a verdict naming the rule");
     eq(r.constraints.ok, false, "...and constraints.ok is false");
-    eq(r.constraints.results[0].hits[0].file, "src/add.mjs", "...with the hit");
+    eq(JSON.stringify(r.constraints), '{"ok":false,"total":1,"failing":["no-subtraction"]}', "...with the failing rule's id in failing, as a summary (no per-rule results)");
     eq(r.confirm, undefined, "confirmKill does not re-run anything for a constraint-only kill");
     eq(readFile(repo, "src/add.mjs"), ADD_SRC, "the mutated file is restored after a constraint kill");
     untouched(repo, head);
     const s = await call("kukulu_mutate", { file: "src/add.mjs", find: "() => 1", replace: "() => 2" });
     eq(s.killed, false, "a mutant nothing catches survives");
     eq(s.constraints.ok, true, "...with constraints.ok true");
+    eq(JSON.stringify(s.constraints), '{"ok":true,"total":1,"failing":[]}', "a mutant no constraint catches returns the summary with ok true and failing [] (total is the number of rules, no per-rule results)");
+    const v = await call("kukulu_verify");
+    ok(Array.isArray(v.constraints.results) && v.constraints.results.length === 1, "kukulu_verify still returns the full list");
     untouched(repo, head);
   });
 }

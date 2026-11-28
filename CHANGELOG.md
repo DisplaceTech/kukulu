@@ -33,6 +33,7 @@ All notable changes to this plugin. Format follows
 
 ### Changed
 
+- `kukulu_mutate` returns `constraints: { ok, total, failing }` in place of every rule's result (C-09).
 - A cost is called an estimate and carries the date of its rate table, in `METRICS.json` (`rates.asOf`) and in the comparison (C-04).
 - The logger's active-time scan is linear in the transcript, and it excludes `.kukulu/metrics/` itself (R-06).
 - `kukulu_review_submit` refuses a submission that hides surviving mutants, and accepts `survivorsReviewed` (R-05).

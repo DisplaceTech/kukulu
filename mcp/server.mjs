@@ -4035,7 +4035,8 @@ function mutate({ file, find, replace, commands, timeoutMs, targeted, filter, co
     failedCommands,
     ...(confirm ? { confirm } : {}),
     results,
-    constraints: scan,
+    // A summary: the full scan decided the kill above, and kukulu_verify has the whole list.
+    constraints: { ok: scan.ok, total: scan.results.length, failing: scan.results.filter((r) => !r.ok).map((r) => r.id) },
     restored: residue.restored,
     restoredChanges: residue.restoredChanges,
     removed: residue.removed,
@@ -6329,7 +6330,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_mutate",
-    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, restored, restoredChanges, removed, recoveredMutation, countersNote? }; killed is true when at least one command failed. It counts the mutant in the flight's mutantsRun and, when it survived, mutantsSurvived, and records the count for the review in progress in state.review (uncommitted). For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
+    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, constraints: { ok, total, failing }, restored, restoredChanges, removed, recoveredMutation, countersNote? }; killed is true when at least one command failed. It counts the mutant in the flight's mutantsRun and, when it survived, mutantsSurvived, and records the count for the review in progress in state.review (uncommitted). For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
     inputSchema: S(
       {
         file: { type: "string", description: "repo-relative path of a tracked, clean text file" },
