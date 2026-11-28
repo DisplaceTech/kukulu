@@ -1,0 +1,7 @@
+{
+  "verify": [
+    "true"
+  ],
+  "maxRounds": 3,
+  "flight": "w1"
+}

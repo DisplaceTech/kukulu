@@ -371,6 +371,21 @@ const logLines = (dir) => fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").s
   eq(run(legacy, "--require-enforcement", "container+proxy").status, 1, "...and a 0.7.2 bundle fails a container+proxy requirement");
 }
 
+// ---------------------------------------------------------------- the 0.9.0 bundle (P0-01)
+
+{
+  const dir = path.join(ROOT, "test", "fixtures", "bundles", "v0-9-0");
+  const recorded = path.join(ROOT, "test", "fixtures", "bundles", "v0-9-0.verify.json");
+  const r = run(dir, "--key", "sha256:3293857f519f74927ad4839e0a4840728e828ee21931dd7acd432619fe9e66bc");
+  eq(r.status, 0, "the 0.9.0 bundle in test/fixtures verifies");
+  eq(JSON.stringify(JSON.parse(run(dir, "--json").stdout)), JSON.stringify(JSON.parse(fs.readFileSync(recorded, "utf8"))), "...and the verifier's JSON equals the recorded one, field for field");
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  eq(manifest.plugin.version + "|" + ("usageRule" in manifest), "0.9.0|false", "...its manifest names plugin 0.9.0 and no usageRule");
+  eq(manifest.roles.implementer.usage.requests, 2 + 5, "...its implementer usage is the sum of both stops");
+  const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+  ok(files.every((d) => !fs.readFileSync(path.join(d.parentPath ?? d.path, d.name), "utf8").includes("PRIVATE KEY")), "...and it holds no private key");
+}
+
 // ---------------------------------------------------------------- unsigned commits under container+proxy (P2-10)
 
 {
