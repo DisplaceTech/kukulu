@@ -1,6 +1,6 @@
 # The sandbox
 
-`node scripts/sandbox.mjs` runs the harness inside a container that has no network of its own, with the controller and the signing key outside it. This page grows with the tasks that build the launcher; today it describes the sockets.
+`node scripts/sandbox.mjs` runs the harness inside a container that has no network of its own, with the controller and the signing key outside it. The page says how a sandboxed flight starts, what crosses the boundary, how to sign in and fill the home volume, what was seen working, and how to record a verdict from inside. What was seen was seen on 2026-11-27 with plugin 0.9.0 and docker 29.10.1, in a throwaway copy of a clean-room project, unless the text says otherwise; what was not tried is written as not tried.
 
 ## The sockets
 
@@ -48,7 +48,7 @@ docker image inspect --format '{{.Id}}' kukulu-sandbox
 
 The `kukulu` user in the image has the uid of the build argument `KUKULU_UID` (default 1000, replacing the base image's `node` user), because the project is bind-mounted and the container can write it only as the user who owns it: pass `--build-arg KUKULU_UID=$(id -u)` when yours is not 1000.
 
-Paste the second command's output into the policy as `"image": "kukulu-sandbox@<that id>"`. The all-zero digest in `templates/cleanroom.local-only.example.json` is a placeholder; `node scripts/sandbox.mjs doctor` prints the build command and the line to paste when the image is missing. An image that needs a model router derives from this one in two lines:
+Paste the second command's output into the policy as `"image": "kukulu-sandbox@<that id>"`. `sandbox.image` is an image id, the value `image inspect --format {{.Id}}` prints: `<name>@sha256:<id>` cannot be given to `docker run` for a local image, so the launcher passes the bare id, and the policy's digest is checked against the engine's image id. The all-zero digest in `templates/cleanroom.local-only.example.json` is a placeholder; `node scripts/sandbox.mjs doctor` prints the build command and the line to paste when the image is missing. An image that needs a model router derives from this one in two lines:
 
 ```text
 FROM kukulu-sandbox
@@ -117,6 +117,47 @@ The runtime directory is `$XDG_RUNTIME_DIR/kukulu/<id>/` (else `~/.cache/kukulu/
 
 A sandboxed flight is serial: the container is the one place work happens, so a parallel wave does not apply.
 
+After the flight is archived, `run` refuses: with no flight to start it prints `sandbox run: no flight to start: <why>`, stops the container and returns 1. A step that comes after the archive (a signing step, a release) is run from a plain session, not through `run`. While a `run` is serving the project, the proxy keeps deciding by the policy after the archive moves the log, so the summarizer's own requests to its runner still go through; nothing more is recorded then.
+
+## Signing in
+
+The launcher passes `ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL` and `ANTHROPIC_AUTH_TOKEN` to the container when they are set in its environment, by name (see [The sockets](#the-sockets)). Without one of them the harness printed `Not logged in · Please run /login` and made no connection.
+
+With `CLAUDE_CODE_OAUTH_TOKEN` and Anthropic runners, a headless session (`-p`) contacted `api.anthropic.com:443` and no other host: 3 connections for a one-prompt session, and 9 through planning and five tasks, every one allowed as the runner endpoint. An interactive session did not open: the chain has two refused `egress` entries for `platform.claude.com:443`, and the screen was read as a proxy tunnel error. One connection that opened before lockdown closed after it. So a sandboxed flight is run headless. Not tried: an API key, a local runner, and what an interactive session would need allowed.
+
+## Filling the home volume before a flight
+
+The container has no network once the flight is locked down, and the home volume (`kukulu-<id>-home`) is where the package caches live. Two ways were used to fill it, and both worked.
+
+- A plain container on the pinned image, with network, the project mounted read-only and the home volume mounted at `/home/kukulu`, running the package manager's fetch. For cargo the hosts it needed were `index.crates.io:443` and `static.crates.io:443`.
+- Those hosts in `sandbox.egress` until lockdown. That also worked, and it puts the allowed entries in the chain.
+
+## What a base image needed
+
+One project's case, a Rust project with a C-linked test oracle and fuzzing: the toolchains installed outside the home directory, and `CARGO_HOME` left unset so the cache lands in the home volume where the policy and the gate look. The rest of that rehearsal's list belongs to that project; yours depends on what its checks run.
+
+## A headless sandboxed flight
+
+Start the harness headless, as in `node scripts/sandbox.mjs run -- -p "/kukulu:go-flight"` with the permission flags your setup needs (see [local-runners.md](./local-runners.md#permission-mode)). The container's environment carries `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`, so the headless ceiling does not stop a stage ([local-runners.md](./local-runners.md#headless-flights)). A command in the project that names the plugin writes `$KUKULU_PLUGIN_ROOT`, never a versioned cache path (see [What runs where](#what-runs-where)). `node scripts/sandbox.mjs stop --remove-home` stops the container and removes the home volume; without the flag the volume stays.
+
+## Recording a verdict in a sandboxed flight
+
+The form that worked, from the project directory and between passes:
+
+```text
+node scripts/sandbox.mjs run -- -p "/kukulu:go-flight record verdict: #<seq>: offline test — <note>"
+```
+
+with the permission flags the operator's setup needs. It wrote the prompt as a `human` entry from inside the boundary, then the verdict as a `human` entry with `data.kind: "verdict"` written by the server outside, and one signed `chore: clean-room record` commit. Three things go with it:
+
+- `run` refuses while the project's container is running, so a verdict cannot be recorded during a pass. `policies.holdUnclassified` (see [operations.md](./operations.md#configuration)) is what stops the flight between passes, by holding it before its summary.
+- A command run outside the project directory fails before anything is recorded.
+- A denial caused by a one-off prompt carries the stage and task of whatever task `PROGRESS.md` shows in progress, so do not read those labels as the denial's cause.
+
+## What was seen working
+
+The genesis at `container+proxy` with the engine, the image id, network `none` and the mounts; `gate: ok (10 checks)`; commits made inside unsigned and commits made by the server signed; and checks green after lockdown with the network closed.
+
 ## macOS
 
 The launcher refuses on macOS: its sockets and its mounts assume a Linux kernel. Run it inside a Linux machine that holds both the project and the checkpoint key (a Lima, OrbStack or colima machine), and drive the flight from there. Keeping the key in the machine, outside the container, is the point; do not mount the key into the container.
@@ -164,4 +205,4 @@ An oracle that must link prior art, such as cleanflate's zlib oracle, is built o
 
 ## The integration step
 
-Everything in `test/sandbox.mjs` runs against a fake container engine, so `npm test` needs no engine, GPU or second machine. One opt-in step uses a real one: `KUKULU_SANDBOX_IT=1 node test/sandbox.mjs` (Linux, docker on `PATH`, never part of `kukulu_verify`) builds `test/fixtures/docker/Containerfile.it`, runs `node scripts/sandbox.mjs run -- --exec sh -c '<script>'` in a temporary project, and checks the boundary from inside: a request to the internet fails, a write under `.kukulu/` fails, and a write to the project succeeds and is visible outside. Without the variable, or without `docker`, the suite prints `sandbox integration: skipped (set KUKULU_SANDBOX_IT=1 with docker on PATH)` and passes. The step ends with `stop --remove-home`, so a run leaves no `kukulu-<id>-home` volume behind.
+Everything in `test/sandbox.mjs` runs against a fake container engine, so `npm test` needs no engine, GPU or second machine. One opt-in step uses a real one: `KUKULU_SANDBOX_IT=1 node test/sandbox.mjs` (Linux, docker on `PATH`, never part of `kukulu_verify`) builds `test/fixtures/docker/Containerfile.it`, runs `node scripts/sandbox.mjs run -- --exec sh -c '<script>'` in a temporary project, and checks the boundary from inside, with five markers: a request to the internet fails (`NET_FAIL`), a write under `.kukulu/` fails (`KUKULU_WRITE_FAIL`), a write to the project succeeds and is visible outside (`PROJECT_OK`), a write to `/run/kukulu` is refused (`RUNTIME_WRITE_FAIL`), and a connection to the log socket opens (`SOCKET_OK`). Without the variable, or without `docker`, the suite prints `sandbox integration: skipped (set KUKULU_SANDBOX_IT=1 with docker on PATH)` and passes. The step ends with `stop --remove-home`, so a run leaves no `kukulu-<id>-home` volume behind.

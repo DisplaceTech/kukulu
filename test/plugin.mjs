@@ -647,6 +647,12 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
   ok(/24 hours/.test(page) && !/\b\d{7,}\b/.test(page) && !/\bpatented\b/i.test(page), "...and says 24 hours, with no millisecond figure for the MCP limit, and never 'patented'");
 }
 {
+  const sandbox = read("docs/sandbox.md");
+  ok(/`ready`/.test(sandbox) && /writes the flight's genesis entry/.test(sandbox) && /`-- --exec` writes the genesis first too|--exec/.test(sandbox), "sandbox.md names the ready file and the genesis order");
+  ok(["NET_FAIL", "KUKULU_WRITE_FAIL", "PROJECT_OK", "RUNTIME_WRITE_FAIL", "SOCKET_OK"].every((m) => sandbox.includes(`\`${m}\``)) && sandbox.includes("five markers"), "...lists five integration markers (the refused write to /run/kukulu and the log socket connection by name)");
+  ok(!/today it describes the sockets|only describes the sockets/.test(sandbox) && !/\bpatented\b/i.test(sandbox), "...and no longer says it only describes the sockets");
+}
+{
   const swap = read("templates/runners/llama-swap.example.yaml");
   like(swap.split("\n")[1], /Checked against llama-swap v\d+/, "the llama-swap template names the release it was checked against");
   ok(/persistent: true/.test(swap) && /swap: true/.test(swap) && /swap: false/.test(swap), "...has a persistent group and a swapping group");
