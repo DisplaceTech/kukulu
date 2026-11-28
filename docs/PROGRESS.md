@@ -15,7 +15,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-08 Credentials reach the engine by name
 - [x] P0-09 stop --remove-home, and the integration step leaves no volume
 - [x] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
-- [ ] P0-11 Phase 0 end: push and record the manual checks
+- [x] P0-11 Phase 0 end: push and record the manual checks
 - [ ] P1-01 Three notes on the logger
 - [ ] P1-02 A usage record's round is its stage's round
 - [ ] P1-03 General-mode usage after an archive
@@ -109,3 +109,11 @@ stop accepts --remove-home (volume rm kukulu-<id>-home after stop; failure ignor
 ### P0-10 — af736c4
 
 runShell passes env { ...process.env, KUKULU_PLUGIN_ROOT: PLUGIN_ROOT } to the supervisor and puts -e KUKULU_PLUGIN_ROOT=<quoted root> before -w on the exec line. Two exact exec-line expectations in test/sandbox.mjs updated. Docs: operations table row plus a sentence, sandbox.md what-runs-where, mcp-tools kukulu_verify. Phase 0 ends here; no phase-end push in this plan task. Manual check for Phase 0: NOT VERIFIED (human): one real sandboxed flight with docker (genesis as entry 1, ready file, credentials by name, stop --remove-home).
+
+### P0-11 — d79ceee
+
+Push: pushed build/2026-11-28 to origin.
+Manual check: NOT VERIFIED (human):
+(1) on Linux with a real engine, in a throwaway copy of a clean-room project, `node scripts/sandbox.mjs run`, then the flight controller, passes its first gate with the genesis at entry 1 (this also shows the genesis commit works while the container holds the project mount);
+(2) `KUKULU_SANDBOX_IT=1 node test/sandbox.mjs` passes and leaves no `kukulu-<id>-home` volume;
+(3) `ps` during a run shows no credential value.
