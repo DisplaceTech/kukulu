@@ -50,7 +50,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-05 A cost is called an estimate, and the comparison's header lines
 - [x] P4-06 Cache, tool-call and API-error rows
 - [x] P4-07 tree.commits counts the commit that carries the file
-- [~] P4-08 kukulu_plan_commit dryRun
+- [x] P4-08 kukulu_plan_commit dryRun
 - [ ] P4-09 kukulu_mutate returns a constraint summary
 - [ ] P4-10 A merged or closed pull request is not this flight's
 - [ ] P4-11 A changelog without brackets
@@ -264,3 +264,7 @@ totals gains cacheRead/cacheWrite (after input); compare USAGE_ROWS reordered wi
 ### P4-07 — 29bb0c4
 
 metricsInputs({ committing }) adds one to git.commits; the three commit paths (next's done/halt write, closeArchivedSpan, commitFlightMetrics) pass committing: true; kukulu_metrics does not. status.commits via commitsSinceBase. Summarize skill merge line takes commits from kukulu_status. Docs and changelog updated.
+
+### P4-08 — 496ee34
+
+planCommit takes dryRun (boolean-checked); the renumber-on-started refusal becomes a check:"renumber" problem in a dry run; planDryRun runs the candidate's cfgFrom, checkConstraints (new progressOverride param, so from reads the candidate PROGRESS.md) and returns {dryRun, ok, problems, constraints, tasks, phases, waves, renumbered?}. Writes nothing. Real path unchanged. plan-build skill, mcp-tools and TOOLS description, operations, changelog updated. Test helper note: rules scanning docs/ must exclude docs/kukulu.json, whose own text holds the pattern.
