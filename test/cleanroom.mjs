@@ -741,7 +741,8 @@ async function genesisRepo(planOpts = {}) {
     const stateBefore = fs.readFileSync(path.join(repo, ".kukulu", "state.json"));
     const after = await call("kukulu_next");
     eq(after.stage + "|" + after.gate, "done|null", "kukulu_next after the archive returns done and writes no genesis");
-    eq(git(repo, ["rev-parse", "HEAD"]), headBefore, "...HEAD does not move");
+    // The archived flight's summarize span was still open, so this first call closes it in one `chore: flight metrics` commit (P1-08); it writes no chain entry.
+    eq(git(repo, ["rev-list", "--count", `${headBefore}..HEAD`]) + "|" + subject(repo), "1|chore: flight metrics", "...HEAD moves by the one commit that closes the archived summarize span");
     ok(!hasFile(repo, ".kukulu/cleanroom/log.jsonl"), "...there is no log");
     ok(stateBefore.equals(fs.readFileSync(path.join(repo, ".kukulu", "state.json"))), "...and the state is byte-identical");
     const hookRepo = repo;

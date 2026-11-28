@@ -106,6 +106,9 @@ if (envVar("CONTROLLER_SOCKET")) {
 // Keep in sync with .claude-plugin/plugin.json and package.json; test/plugin.mjs checks it.
 const VERSION = "0.9.0";
 
+// When this process started: an archive made before it began was closed by an earlier process, so its open summarize span ended when it was archived, not now.
+const PROCESS_STARTED_AT = Date.now();
+
 // ---------------------------------------------------------------- clean-room mode (SPEC D-06)
 
 /** Clean-room mode is on when the file at cleanroom.policy exists; there is no flag. */
@@ -5045,6 +5048,7 @@ function next() {
     // the exclusion is a convenience; a decision is never refused for it
   }
   let res = nextDecision();
+  const archiveNote = res.stage === "done" ? closeArchivedSpan() : null;
   let activation = null;
   let countersNote = null;
   if (ROLE_OF_STAGE[res.stage] && res.restartRequired === false) {
@@ -5063,7 +5067,49 @@ function next() {
   const out = recordTimeline(res, activation, () => {
     if (activation?.error) countersNote = bumpCounter("activateFailures");
   });
-  return countersNote ? { ...out, countersNote } : out;
+  return { ...out, ...(countersNote ? { countersNote } : {}), ...(archiveNote ? { metricsNote: archiveNote } : {}) };
+}
+
+/**
+ * After the summarizer stops, the first kukulu_next of an archived flight closes its open summarize span in the archived
+ * state and, when policies.metrics is on, rewrites the archive's METRICS.json so the committed file includes the
+ * summarizer (SPEC R-02). One commit, `chore: flight metrics`; a second call finds the span closed and writes nothing.
+ * Never throws: a failure restores both files and is a one-line note, and the decision stays `done`.
+ */
+function closeArchivedSpan() {
+  try {
+    const st = loadState();
+    const a = st.archived;
+    if (!a || typeof a.dir !== "string" || exists(P.plan) || st.awaitingSigning || st.halted) return null;
+    const archivedSpec = path.join(ROOT, a.dir, "SPEC.md");
+    if (!exists(archivedSpec) || !exists(P.spec) || read(P.spec) !== read(archivedSpec)) return null;
+    const stateFile = path.join(ROOT, a.dir, "state.json");
+    const metricsFile = path.join(ROOT, a.dir, "METRICS.json");
+    let archived;
+    try {
+      archived = JSON.parse(read(stateFile));
+    } catch (e) {
+      return `the archived flight's metrics were not rewritten: ${rel(stateFile)} is unreadable (${(e instanceof Error ? e.message : String(e)).split("\n")[0]})`;
+    }
+    const spans = Array.isArray(archived?.timeline) ? archived.timeline.filter((r) => r && (r.event === "start" || r.event === "end")) : [];
+    const last = spans.at(-1);
+    if (last?.event !== "start") return null;
+    const c = finalizeConfig(st);
+    const write = c.policies.metrics === true;
+    if (write && exists(metricsFile) && fs.statSync(metricsFile).isDirectory()) return `the archived flight's metrics were not rewritten: ${rel(metricsFile)} is a directory`;
+    const archivedAt = Date.parse(a.at);
+    const at = Number.isFinite(archivedAt) && archivedAt >= PROCESS_STARTED_AT ? new Date().toISOString() : (typeof a.at === "string" ? a.at : new Date().toISOString());
+    withRollback([stateFile, ...(write ? [metricsFile] : [])], () => {
+      archived.timeline = [...archived.timeline, { event: "end", stage: last.stage, round: last.round, at }];
+      fs.writeFileSync(stateFile, `${JSON.stringify(archived, null, 2)}\n`);
+      if (write) fs.writeFileSync(metricsFile, `${JSON.stringify(buildMetrics(metricsInputs()), null, 2)}\n`);
+      gitCommitIfChanged([stateFile, ...(write ? [metricsFile] : [])], "chore: flight metrics", { stage: "controller" });
+    });
+    pushBranch(gitFacts().branch, c.policies.push);
+    return null;
+  } catch (e) {
+    return `the archived flight's metrics were not rewritten: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`;
+  }
 }
 
 /** Whole seconds each stage has run, from the timeline's spans; an open span counts up to now. */
@@ -5868,7 +5914,7 @@ const S = (props, required = []) => ({
 });
 const TOOLS = [
   { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
-  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms }; a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
+  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms }; a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
   { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" } }), fn: planCommit },
   { name: "kukulu_run_start", description: "Begin (or resume) an implementation run: create/reuse the build branch, arm the implement guard lock, stamp Branch/Started in PROGRESS.md, commit. Idempotent. The result carries signingNote when commits are or will be unsigned and says whether kukulu_pr_finalize will wait for signatures. With stream, also create (or resume) that stream's git worktree for a parallel wave, run parallel.setup in it, and return its cwd: do all of that stream's work inside cwd.", inputSchema: S({ stream: { type: "string", description: "a stream of the current parallel wave, when kukulu_next handed you one" } }), fn: runStart },
   { name: "kukulu_task_next", description: "Select the next task (first [~], else first [ ]), auto-skip tasks whose dependencies are blocked, mark it [~], and return its PLAN.md text, its dependencies' log entries (dependencyLogs) and its own log entries (taskLog, null for a fresh task; an unblock or reopen reason is in it). Returns { done: true } when none remain.", inputSchema: S({ stream: { type: "string", description: "restrict to this stream's tasks (parallel waves only)" } }), fn: taskNext },

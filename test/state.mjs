@@ -605,6 +605,21 @@ await withServer(specRepo(), async ({ call }) => {
   });
 }
 
+{
+  const repo = plannedRepo({ config: { flight: "w1" } });
+  setState(repo, { summarized: true, verdict: "APPROVED", reviewed: true, implemented: true, timeline: [{ event: "start", stage: "summarize", round: 0, at: "2026-01-01T00:00:00.000Z" }, { event: "end", stage: "summarize", round: 0, at: "2026-01-01T00:01:00.000Z" }] });
+  git(repo, ["checkout", "-q", "-b", "build/2020-01-01"]);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "chore: build summary"]);
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_flight_archive");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const live = readFile(repo, ".kukulu/state.json");
+    const n = await call("kukulu_next");
+    eq(n.stage + "|" + git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, ".kukulu/state.json") === live), `done|${head}|true`, "kukulu_next after an archive with a closed span moves no HEAD and leaves .kukulu/state.json byte-identical");
+  });
+}
+
 for (const [config, re, label] of [
   [{ flight: "Bad" }, /flight must be a slug/, "flight: Bad"],
   [{ policies: { archive: "yes" } }, /policies\.archive must be a boolean/, "policies.archive: yes"],

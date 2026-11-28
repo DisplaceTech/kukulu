@@ -1830,4 +1830,76 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
   }
 }
 
+// ---------------------------------------------------------------- the archived metrics after the summarizer (P1-08)
+
+{
+  const metricsCommits = (repo) => git(repo, ["log", "--format=%H", "--grep=^chore: flight metrics$"]).split("\n").filter(Boolean);
+  const SUMMARIZER = { v: 1, harness: "claude-code", session: "s-s", agent: "kukulu-summarizer", role: "summarizer", stage: "summarize", round: 0, models: { "m-s": { requests: 1, input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } }, first: "2026-01-01T00:00:10.000Z", last: "2026-01-01T00:00:20.000Z", activeMs: 1000, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: 0.5 };
+  const open = (policies) => {
+    const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready", ...policies } });
+    setState(repo, { timeline: [{ event: "start", stage: "summarize", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: open summarize span"]);
+    return { repo, opts };
+  };
+  const addSummarizer = (repo) => {
+    fs.mkdirSync(path.join(repo, ".kukulu", "metrics"), { recursive: true });
+    fs.appendFileSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl"), `${JSON.stringify(SUMMARIZER)}\n`);
+  };
+  const archivedState = (repo) => JSON.parse(readFile(repo, "docs/flights/w1/state.json"));
+
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      ok(!(await call("kukulu_flight_archive", { slug: "w1" })).error, "(setup) the flight archives");
+      await call("kukulu_pr_finalize", { breaking: false });
+      eq(JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json")).totals.missing.includes("summarizer"), true, "(setup) finalize wrote the file without the summarizer");
+      addSummarizer(repo);
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.metricsNote, "done|undefined", "kukulu_next after the summarizer returns done");
+      const m = JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json"));
+      eq(m.roles.summarizer.requests + "|" + m.totals.missing.includes("summarizer"), "1|false", "the archived METRICS.json has a summarizer usage and totals.missing without summarizer");
+      const last = archivedState(repo).timeline.at(-1);
+      eq(last.event + "|" + last.stage, "end|summarize", "the archived state's summarize span is closed");
+      eq(git(repo, ["rev-list", "--count", `${head}..HEAD`]) + "|" + subject(repo), "1|chore: flight metrics", "HEAD moved by one commit, chore: flight metrics");
+      const after = git(repo, ["rev-parse", "HEAD"]);
+      const again = await call("kukulu_next");
+      eq(again.stage + "|" + git(repo, ["rev-parse", "HEAD"]), `done|${after}`, "a second kukulu_next moves nothing");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({ metrics: false });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      addSummarizer(repo);
+      await call("kukulu_next");
+      eq(archivedState(repo).timeline.at(-1).event + "|" + hasFile(repo, "docs/flights/w1/METRICS.json"), "end|false", "with policies.metrics false the span is closed and no METRICS.json is written");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      fs.mkdirSync(path.join(repo, "docs", "flights", "w1", "METRICS.json"));
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const before = readFile(repo, "docs/flights/w1/state.json");
+      const n = await call("kukulu_next");
+      ok(n.stage === "done" && /METRICS\.json is a directory/.test(n.metricsNote ?? ""), "a directory where METRICS.json belongs gives metricsNote and still done");
+      eq(git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, "docs/flights/w1/state.json") === before), `${head}|true`, "...with HEAD unmoved and the archived state byte-identical");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+    }, opts);
+    const archivedAt = JSON.parse(readFile(repo, ".kukulu/state.json")).archived.at;
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      eq(archivedState(repo).timeline.at(-1).at, archivedAt, "an archive made before this process started is closed at archived.at");
+    }, opts);
+  }
+}
+
 finish();
