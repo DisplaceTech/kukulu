@@ -2370,6 +2370,15 @@ eq(LANGUAGES.join(","), "rust,c,cpp,go,python,javascript,typescript,java,php", "
     appendEntry(LOG(repo), { kind: "egress", stage: "controller", role: "session", tool: null, target: "evil.example:443", decision: "denied", reason: "not allowed by this flight's policy" });
     await live(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "an egress refusal is not counted"); });
   }
+  for (const [count, tail, label] of [[20, "", "twenty denials list twenty seqs and no more"], [21, " and 1 more", "twenty-one denials list twenty seqs and 1 more"]]) {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, count);
+    const seqs = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.reason, TEXT(count, `${seqs.slice(0, 20).map((x) => `#${x}`).join(", ")}${tail}`, seqs[0]), label);
+    });
+  }
   {
     const repo = await approvedRepo({ holdUnclassified: true });
     deny(repo, 23);

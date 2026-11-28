@@ -1892,6 +1892,16 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
   }
   {
     const repo = survivorRepo();
+    const before = ["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: false });
+      eq(r.error, TEXT, "survivorsReviewed: false with survivors and no mutation task is refused with the text");
+      eq(["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]), before + "|" + head, "...and nothing is written");
+    });
+  }
+  {
+    const repo = survivorRepo();
     const head = git(repo, ["rev-parse", "HEAD"]);
     await withServer(repo, async ({ call }) => {
       const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: "yes" });
