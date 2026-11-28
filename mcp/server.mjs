@@ -3361,11 +3361,13 @@ function runShell(cmd, timeoutMs, cwd = ROOT, { inside = true } = {}) {
   // (the supervisor outside can only kill the engine's client, not the process in the container).
   const inContainer = inside && envVar("SANDBOX");
   const wrapped = inContainer
-    ? `${envVar("SANDBOX_ENGINE") || "docker"} exec -w ${shellQuote(cwd)} ${envVar("SANDBOX")} timeout -k 5 ${Math.ceil(timeoutMs / 1000)} sh -c ${shellQuote(cmd)}`
+    ? `${envVar("SANDBOX_ENGINE") || "docker"} exec -e KUKULU_PLUGIN_ROOT=${shellQuote(PLUGIN_ROOT)} -w ${shellQuote(cwd)} ${envVar("SANDBOX")} timeout -k 5 ${Math.ceil(timeoutMs / 1000)} sh -c ${shellQuote(cmd)}`
     : cmd;
   const spec = { cmd: wrapped, cwd, timeoutMs, maxOutputBytes: OUTPUT_LIMIT_BYTES, keepBytes: TAIL_CHARS * 8 };
   const r = spawnSync(process.execPath, [RUNNER, JSON.stringify(spec)], {
     encoding: "utf8",
+    // A project's commands name plugin scripts through this, never through the versioned cache path (SPEC S-05).
+    env: { ...process.env, KUKULU_PLUGIN_ROOT: PLUGIN_ROOT },
     timeout: timeoutMs + RUNNER_BACKSTOP_MS,
     maxBuffer: 4 * 1024 * 1024,
   });

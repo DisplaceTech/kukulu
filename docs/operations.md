@@ -208,6 +208,8 @@ A policy with `"enforcement": "container+proxy"` is run with `node scripts/sandb
 
 `docs/kukulu.json`, written by the planner, read by the MCP:
 
+A command in `verify`, `extraVerify` or `parallel.setup` that needs a plugin script reads the plugin's root from `$KUKULU_PLUGIN_ROOT`, which the server sets for every command it runs (see the environment-variable table below).
+
 ```json
 {
   "verify": ["npm run typecheck", "npm run lint", "npm test -- --run"],
@@ -267,6 +269,7 @@ Environment variables:
 | `KUKULU_CONFIG` | `~/.config/kukulu/config.json` (or `$XDG_CONFIG_HOME/kukulu/config.json`) | Path to the global routing config |
 | `KUKULU_CLEANROOM_KEY` | `cleanroom.signingKey` | Path of the checkpoint-signing key; wins over the config key |
 | `KUKULU_CLEANROOM_LOG` | `.kukulu/cleanroom/log.jsonl` | Where the clean-room hash chain is written; for tests and the guard's self-test only |
+| `KUKULU_PLUGIN_ROOT` | the running plugin's root | Set by the server in the environment of every command it runs for a project (`verify`, `extraVerify`, `build`, `parallel.setup`, mutation commands), also behind the sandbox. Write `node "$KUKULU_PLUGIN_ROOT/scripts/cleanroom-guard.mjs" --self-test docs/cleanroom.json`, not a path under the plugin cache: that path carries the plugin's version, and a container mounts only the running version, so a versioned path fails there |
 | `KUKULU_PROFILE` | the global file's own `"profile"` key, if any | Which profile in the global file to apply; wins over the file's own choice |
 | `KUKULU_SANDBOX` | unset | The sandbox's container name (`kukulu-<project id>`); set by `scripts/sandbox.mjs` on the server it runs outside the container, never by hand. `kukulu_status` reports it as `sandbox` |
 | `KUKULU_SANDBOX_ENGINE` | unset | `docker` or `podman`: the engine the sandbox uses; set by `scripts/sandbox.mjs`, never by hand |

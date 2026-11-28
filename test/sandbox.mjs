@@ -790,7 +790,8 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
       const v = await call("kukulu_verify");
       const run = v.results.find((r) => r.command === "echo ok");
       eq(run.ok, true, "kukulu_verify reports the command ok");
-      eq(callsOf(dockerDir).trimEnd(), `exec -w ${repo} kukulu-x timeout -k 5 600 sh -c echo ok`, "kukulu_verify runs each command through docker exec with the wrapper");
+      eq(callsOf(dockerDir).trimEnd(), `exec -e KUKULU_PLUGIN_ROOT=${ROOT} -w ${repo} kukulu-x timeout -k 5 600 sh -c echo ok`, "kukulu_verify runs each command through docker exec with the wrapper");
+      ok(callsOf(dockerDir).indexOf("-e KUKULU_PLUGIN_ROOT=") < callsOf(dockerDir).indexOf(" -w "), "behind the sandbox the exec line carries -e KUKULU_PLUGIN_ROOT before -w");
       eq(run.command + "|" + run.stdoutTail, "echo ok|ok", "...and the result keeps the command as written");
     }, inside(dockerDir));
   }
@@ -804,7 +805,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     await withServer(repo, async ({ call }) => {
       const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
       ok(!r.error, "kukulu_mutate runs" + (r.error ? ": " + r.error : ""));
-      like(callsOf(dockerDir), /^exec -w .* kukulu-x timeout -k 5 600 sh -c echo ok$/m, "kukulu_mutate runs inside too");
+      like(callsOf(dockerDir), /^exec -e KUKULU_PLUGIN_ROOT=.* -w .* kukulu-x timeout -k 5 600 sh -c echo ok$/m, "kukulu_mutate runs inside too");
       eq(readFile(repo, "src/add.mjs"), "export const add = (a, b) => a + b;\n", "...and still restores the file");
     }, inside(dockerDir));
   }

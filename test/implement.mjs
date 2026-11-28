@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  finish, ok, eq, like, isError,
+  finish, ok, eq, like, isError, ROOT,
   mkDir, plannedRepo, withServer, readFile, writeFile, hasFile, subject, useLegacyLayout,
   commitTask, markTasks, setState, git, mkBareRemote, mkFailingGhBin, mkFakeGhBin,
   headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner,
@@ -459,6 +459,14 @@ for (const missing of ["docs/SPEC.md", "docs/PLAN.md", "docs/PROGRESS.md", "docs
 }
 
 {
+  {
+    const repo = plannedRepo({ config: { verify: ['printf %s "$KUKULU_PLUGIN_ROOT"'] } });
+    await withServer(repo, async ({ call }) => {
+      const v = await call("kukulu_verify");
+      eq(v.results[0].stdoutTail, ROOT, "a verify command sees KUKULU_PLUGIN_ROOT");
+      ok(fs.existsSync(path.join(v.results[0].stdoutTail, "mcp", "server.mjs")), "...and it names a directory that holds mcp/server.mjs");
+    });
+  }
   const repo = plannedRepo({
     config: { verify: ["echo base"], extraVerify: { "src/": ["echo base", "echo extra"], "docs/": ["echo docs"] } },
   });
