@@ -14,7 +14,7 @@ import { appendEntry, loadPolicy, lockdownActive, logPathFor, CleanroomError } f
 const PLUGIN_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 // How often `run` asks the engine whether the container is up; fixed, not a tunable.
 const RUNNING_POLL_MS = 250;
-const USAGE = "usage: node scripts/sandbox.mjs doctor\n       node scripts/sandbox.mjs run [-- <harness arguments>]\n       node scripts/sandbox.mjs stop\n";
+const USAGE = "usage: node scripts/sandbox.mjs doctor\n       node scripts/sandbox.mjs run [-- <harness arguments>]\n       node scripts/sandbox.mjs stop [--remove-home]\n";
 
 /**
  * Serve the MCP server over a Unix socket: each connection gets its own copy of
@@ -650,7 +650,7 @@ async function runSandbox({ root, pluginRoot, env, engineOption, harnessArgs, st
 }
 
 /** Stop the project's container and the `run` that is serving it. */
-function stopSandbox({ root, env, stdout, stderr }) {
+function stopSandbox({ root, env, stdout, stderr, removeHome = false }) {
   const picked = pickEngine(null, env);
   if (!picked) {
     stderr.write("no container engine: install docker or podman\n");
@@ -673,7 +673,9 @@ function stopSandbox({ root, env, stdout, stderr }) {
     // no run.json: nothing was serving
   }
   fs.rmSync(runFile, { force: true });
-  stdout.write("sandbox stop: ok\n");
+  // The home volume holds the package cache, so a flight keeps it; a missing volume is not an error.
+  if (removeHome) spawnSync(picked.engine, ["volume", "rm", `kukulu-${projectId}-home`], { encoding: "utf8", env });
+  stdout.write(removeHome ? "sandbox stop: ok (home volume removed)\n" : "sandbox stop: ok\n");
   return 0;
 }
 
@@ -716,7 +718,7 @@ export function main(argv, { platform = process.platform, env = process.env, cwd
     }
     return runSandbox({ root: path.resolve(env.KUKULU_PROJECT_DIR || cwd), pluginRoot: PLUGIN_ROOT, env, engineOption, harnessArgs, stderr });
   }
-  if (command === "stop" && rest.length === 0) return stopSandbox({ root: path.resolve(env.KUKULU_PROJECT_DIR || cwd), env, stdout, stderr });
+  if (command === "stop" && (rest.length === 0 || (rest.length === 1 && rest[0] === "--remove-home"))) return stopSandbox({ root: path.resolve(env.KUKULU_PROJECT_DIR || cwd), env, stdout, stderr, removeHome: rest.length === 1 });
   stderr.write(USAGE);
   return 2;
 }

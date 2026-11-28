@@ -535,6 +535,17 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   const stopTwice = await sandboxRun(repo, dockerWith({}), ["stop"]);
   eq(stopTwice.code, 0, "stop of a container that is not running is not an error");
   eq((await sandboxRun(repo, dockerWith(), ["stop", "extra"])).code, 2, "stop with an argument is a usage error");
+  {
+    const removeDocker = dockerWith();
+    const removed = await sandboxRun(repo, removeDocker, ["stop", "--remove-home"]);
+    eq(removed.code + "|" + removed.out, "0|sandbox stop: ok (home volume removed)\n", "stop --remove-home prints that the home volume was removed");
+    const lines = calls(removeDocker).trimEnd().split("\n");
+    eq(lines.slice(-2).join(" / "), `stop kukulu-${id} / volume rm kukulu-${id}-home`, "...removing the home volume after stopping");
+    ok(!/volume rm/.test(calls(stopDocker)), "stop without the flag removes no volume");
+    const bad = await sandboxRun(repo, dockerWith(), ["stop", "--keep"]);
+    eq(bad.code, 2, "an unknown stop flag is a usage error");
+    like(bad.err, /stop \[--remove-home\]/, "...with the usage text naming --remove-home");
+  }
 
   // stop signals the pid in run.json (PLAN P2-06)
   {
@@ -1117,9 +1128,11 @@ if (process.env.KUKULU_SANDBOX_IT === "1" && dockerVersion.status === 0) {
   const build = spawnSync("docker", ["build", "-t", "kukulu-sandbox-it", "--build-arg", `KUKULU_UID=${process.getuid()}`, "-f", path.join(context, "Containerfile"), context], { encoding: "utf8" });
   ok(build.status === 0, "the integration image builds" + (build.status === 0 ? "" : `: ${(build.stderr || "").trim().split("\n").slice(-3).join(" | ")}`));
   if (build.status === 0) {
+    let itRepo = ROOT;
     try {
       const id = spawnSync("docker", ["image", "inspect", "--format", "{{.Id}}", "kukulu-sandbox-it"], { encoding: "utf8" }).stdout.trim();
       const repo = cleanroomRepo({ policy: JSON.stringify({ version: 1, enforcement: "container+proxy", sandbox: { image: `kukulu-sandbox-it@${id}` } }) });
+      itRepo = repo;
       const script = [
         "curl -sS --max-time 10 https://example.com >/dev/null 2>&1 || echo NET_FAIL >> it-markers.txt",
         "(echo x > .kukulu/x) 2>/dev/null || echo KUKULU_WRITE_FAIL >> it-markers.txt",
@@ -1141,6 +1154,7 @@ if (process.env.KUKULU_SANDBOX_IT === "1" && dockerVersion.status === 0) {
       eq(fs.readFileSync(path.join(repo, "it-file.txt"), "utf8"), "hi\n", "...and the project write is visible outside");
       ok(!fs.existsSync(path.join(repo, ".kukulu", "x")), "...while .kukulu stayed untouched");
     } finally {
+      await sandboxMain(["stop", "--remove-home"], { platform: "linux", cwd: itRepo, env: { ...process.env }, stdout: { write: () => {} }, stderr: { write: () => {} } });
       spawnSync("docker", ["rmi", "-f", "kukulu-sandbox-it"], { encoding: "utf8" });
     }
   }
