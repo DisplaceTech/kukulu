@@ -35,7 +35,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-08 Phase 2 end: push and record the manual checks
 - [x] P3-01 permissions in the global file
 - [x] P3-02 kukulu_agents_sync writes the allow list and the mode
-- [~] P3-03 The headless ceiling
+- [x] P3-03 The headless ceiling
 - [ ] P3-04 A repeated call is refused and halts the flight
 - [ ] P3-05 A stage offered again with nothing done halts the flight
 - [ ] P3-06 Stage prompts name the skill file
@@ -199,3 +199,7 @@ validatePermissions (one validator for the global block and each profile's), run
 ### P3-02 — 30f0abd
 
 syncSettings(r) after ensureMcpAllowRule: writes Read(/<plugin root>/**), the resolved allow rules and defaultMode into settings.local.json with the record .claude/kukulu-permissions.json {allow, defaultMode}; removal only of recorded rules; operator-owned entries and changed defaultMode untouched; result settings {allowAdded, allowRemoved, defaultMode, env:null}, null on invalid JSON. The record is added to info/exclude. Four existing assertions in the MCP-rule block updated (plugin-root rule now present). One cleanroom run flaked once under load (passed on rerun). Docs: mcp-tools, operations, routing, README.
+
+### P3-03 — db38da5
+
+planFor fixed env gains CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0. syncSettings handles settings.env (added/present/kept: <value>), the record gains env: [...], the settings result env is that string. sessionInfo gains headlessCeiling and the ceiling note (last). Docs: sandbox.md fixed environment, operations.md troubleshooting row, mcp-tools. Existing P3-02 assertions updated for the new env result and record key.
