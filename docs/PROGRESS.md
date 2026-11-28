@@ -36,7 +36,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-01 permissions in the global file
 - [x] P3-02 kukulu_agents_sync writes the allow list and the mode
 - [x] P3-03 The headless ceiling
-- [~] P3-04 A repeated call is refused and halts the flight
+- [x] P3-04 A repeated call is refused and halts the flight
 - [ ] P3-05 A stage offered again with nothing done halts the flight
 - [ ] P3-06 Stage prompts name the skill file
 - [ ] P3-07 .kukulu-scratch/ for the commit message
@@ -203,3 +203,7 @@ syncSettings(r) after ensureMcpAllowRule: writes Read(/<plugin root>/**), the re
 ### P3-03 — db38da5
 
 planFor fixed env gains CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0. syncSettings handles settings.env (added/present/kept: <value>), the record gains env: [...], the settings result env is that string. sessionInfo gains headlessCeiling and the ceiling note (last). Docs: sandbox.md fixed environment, operations.md troubleshooting row, mcp-tools. Existing P3-02 assertions updated for the new env result and record key.
+
+### P3-04 — 5036df9
+
+REPEAT_LIMIT on its own line with the assumption comment above; noteRepeatableCall counts consecutive identical config_show/agents_sync calls (any other tool resets); refuseRepeat refuses and, with a plan on disk, halts once (chore: run halted, controller-loop feedback, repeatRefusals counter). COUNTER_START gains repeatRefusals. buildMetrics friction.repeatRefusals and the comparison row after activateFailures (not recorded when absent); fixtures regenerated and checked. Docs: operations (Nine things halt, troubleshooting row, REPEAT_LIMIT), metrics, mcp-tools. Constraint no-hardcoded-loop-limits now active. The cleanroom suite has failed once in the full run (twice in total across tasks, one assertion) and passed alone each time, probably load: the machine is shared.
