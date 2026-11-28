@@ -9,7 +9,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-02 CHANGELOG [Unreleased] with the update notes
 - [x] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
 - [x] P0-04 sandbox.mjs run writes the genesis before the harness starts
-- [ ] P0-05 The entry script waits for the ready file
+- [x] P0-05 The entry script waits for the ready file
 - [ ] P0-06 Measure the genesis step against GENESIS_WAIT_MS
 - [ ] P0-07 Nothing is appended before the genesis
 - [ ] P0-08 Credentials reach the engine by name
@@ -85,3 +85,7 @@ genesisDue(s, st, c, forcedHalt) added; nextDecision uses it. --genesis CLI hand
 ### P0-04 — a5545c8
 
 runSandbox: removes stale ready, starts container, polls inspect every RUNNING_POLL_MS (250) until Running or client exit, runs server --genesis with controller-child env, writes ready (genesis hash) or stops the container with the three stderr texts; ready removed with run.json. Fake docker extended (inspect-after-run.json, run-wait-ready, run-hold, stop creates stopped). sandboxRun env gains per-repo KUKULU_CLEANROOM_KEY. 16 new assertions. Note for P0-05: ready content is the hash plus newline; the fake docker's runtime dir is read from the :/run/kukulu mount arg.
+
+### P0-05 — 5ed35c8
+
+Entry script: GENESIS_WAIT_MS export (60000, assumption comment above), fixed READY_POLL_MS 100, exported waitForReady, main(argv, {readyPath, waitMs, pollMs, bridgePort}). Interpretation: added bridgePort option for tests. Test driver renames process.argv[1] before importing so the script's entry check does not fire. Docs sandbox.md and operations.md updated. A heavily loaded machine can flake the 100 ms log-socket test (seen once, passes on rerun).
