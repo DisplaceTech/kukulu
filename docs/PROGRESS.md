@@ -39,7 +39,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-04 A repeated call is refused and halts the flight
 - [x] P3-05 A stage offered again with nothing done halts the flight
 - [x] P3-06 Stage prompts name the skill file
-- [~] P3-07 .kukulu-scratch/ for the commit message
+- [x] P3-07 .kukulu-scratch/ for the commit message
 - [ ] P3-08 A plan with no constraint rules is refused
 - [ ] P3-09 policies.holdUnclassified and the hold before summarize
 - [ ] P3-10 Phase 3 end: push and record the manual checks
@@ -215,3 +215,7 @@ next(): for a stage with an agent (not restartRequired), state.offer {stage, rou
 ### P3-06 — 2c8387a
 
 skillSentence(skill) names the absolute SKILL.md path; inserted after the first sentence of the plan, implement, review and summarize prompts and the stream prompt. Tests in state.mjs and streams.mjs. Full suite ran green apart from the streams import (fixed). mcp-tools and changelog updated.
+
+### P3-07 — 568ba45
+
+ensureMetricsExcluded also adds .kukulu-scratch/ (called by run_start and next). implement skill step 6 now names .kukulu-scratch/commit-<ID>.txt with git commit -F, not -m and not standard input; no /tmp or "scratch space". Docs: operations (leaves behind, troubleshooting row), mcp-tools (next, run_start). Note for this very run: I have been committing with a message file in the session scratchpad (the old rule); P3-07 only changes it for future flights.
