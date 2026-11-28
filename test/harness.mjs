@@ -468,6 +468,9 @@ export function specRepo(spec = "# Spec\n") {
   return repo;
 }
 
+/** One tiny valid constraint rule, for a test that commits a plan through kukulu_plan_commit, which refuses a plan with none (P3-08). */
+export const ONE_RULE = { id: "no-never-marker", description: "no marker nobody writes", paths: ["docs/"], pattern: "NEVER-WRITTEN-MARKER", shouldMatch: ["NEVER-WRITTEN-MARKER here"], shouldNotMatch: ["fine"] };
+
 /** Write and commit the planner's four deliverables into an existing repo. */
 export function addPlan(repo, { tasks = DEFAULT_TASKS, config = {}, claude = "# rules\n" } = {}) {
   writeFile(repo, "docs/PLAN.md", planDoc(tasks));

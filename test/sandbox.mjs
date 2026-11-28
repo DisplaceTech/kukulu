@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner, testKeyFor } from "./harness.mjs";
+import { finish, ok, eq, like, isError, ROOT, cleanroomRepo, plannedRepo, setState, startServer, withServer, mkFakeDocker, mkDir, writeFile, readFile, logCall, git, buildBundle, mkFakeGpg, useFakeSigner, testKeyFor, ONE_RULE } from "./harness.mjs";
 import net from "node:net";
 import { startControllerSocket, startLogSocket, startProxy, hasGenesis, appendAfterGenesis, makeDecide, egressDecision, hostPortOf, planFor, containerArgs, projectIdFor, runtimeDirFor, main as sandboxMain } from "../scripts/sandbox.mjs";
 import { startBridge, GENESIS_WAIT_MS } from "../scripts/sandbox-entry.mjs";
@@ -814,7 +814,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   {
     const commitHook = '#!/bin/sh\nif head -1 "$1" | grep -q "^plan:"; then echo "hook says no" >&2; exit 1; fi\nexit 0\n';
     const hooked = () => {
-      const repo = plannedRepo();
+      const repo = plannedRepo({ config: { constraints: [ONE_RULE] } });
       // Un-commit the plan so that kukulu_plan_commit has something to commit.
       git(repo, ["reset", "-q", "HEAD~1"]);
       writeFile(repo, ".git/hooks/commit-msg", commitHook);
@@ -836,7 +836,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   {
     // a repository-local fsmonitor is a program git would run on the host (SPEC C-04)
     const withMonitor = () => {
-      const repo = plannedRepo();
+      const repo = plannedRepo({ config: { constraints: [ONE_RULE] } });
       git(repo, ["reset", "-q", "HEAD~1"]);
       const marker = path.join(mkDir("kukulu-fsmonitor-"), "ran");
       const script = path.join(path.dirname(marker), "monitor.sh");

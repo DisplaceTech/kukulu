@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  finish, ok, eq, like, isError, ROOT,
+  finish, ok, eq, like, isError, ROOT, ONE_RULE,
   mkDir, plannedRepo, withServer, readFile, writeFile, hasFile, subject, useLegacyLayout,
   commitTask, markTasks, setState, git, mkBareRemote, mkFailingGhBin, mkFakeGhBin,
   headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner,
@@ -318,7 +318,7 @@ for (const missing of ["docs/SPEC.md", "docs/PLAN.md", "docs/PROGRESS.md", "docs
     { id: "P0-02", title: "Second", files: "b.txt", depends: ["P0-01"], constraints: "Quote the format as **Depends on:** P0-03 in the docs." },
     { id: "P0-03", title: "Third", files: "c.txt" },
   ];
-  const repo = plannedRepo({ tasks });
+  const repo = plannedRepo({ tasks, config: { constraints: [ONE_RULE] } });
   await withServer(repo, async ({ call }) => {
     const p = await call("kukulu_plan_commit");
     ok(!p.error, "kukulu_plan_commit reports no depends problem for a quoted label");
@@ -1163,7 +1163,7 @@ const SSH_ERROR = fs.readFileSync(new URL("./fixtures/signing/ssh-agent-missing-
 /** A repo with an uncommitted plan and an SSH signer that prints the fixture's error and fails. */
 function sshSignerRepo(policy) {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { policies: { signing: policy } } });
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE], policies: { signing: policy } } });
   for (const f of ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"]) writeFile(repo, f, readFile(plan, f));
   const dir = mkDir("kukulu-ssh-");
   const signer = path.join(dir, "fake-ssh-keygen");
@@ -1205,7 +1205,7 @@ function sshSignerRepo(policy) {
 
 {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { policies: { signing: "auto" } } });
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE], policies: { signing: "auto" } } });
   for (const f of ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"]) writeFile(repo, f, readFile(plan, f));
   useFakeSigner(repo, mkFakeGpg());
   const hook = path.join(repo, ".git", "hooks", "commit-msg");

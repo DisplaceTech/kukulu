@@ -671,6 +671,8 @@ ok(constraintsTemplate.some((r) => r.from), "some constraints template rule carr
 ok(read("docs/operations.md").includes("templates/constraints.example.json"), "the constraints template is referenced from docs/operations.md");
 ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.json"), "...and from the plan-build skill that would actually use it");
 
+ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No constraints:`/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill states the no-constraints rule");
+
 {
   const impl = read("skills/implement/SKILL.md");
   ok(impl.includes(".kukulu-scratch/commit-<ID>.txt") && impl.includes("git commit -F .kukulu-scratch/commit-<ID>.txt"), "the implement skill names .kukulu-scratch/commit-<ID>.txt");

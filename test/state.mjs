@@ -7,9 +7,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
-  ROOT, finish, ok, eq, like, isError,
+  ROOT, ONE_RULE, finish, ok, eq, like, isError,
   mkDir, mkFakeGpg, specRepo, plannedRepo, withServer, useLegacyLayout, mkBareRemote, mkFakeGhBin,
-  writeFile, readFile, hasFile, setState, markTasks, git, subject, planDoc, progressDoc,
+  writeFile, readFile, hasFile, setState, markTasks, git, subject, planDoc, progressDoc, DEFAULT_TASKS,
   cleanroomRepo, addPlan, logCall, mkFakeProbe, writeGlobalConfig,
 } from "./harness.mjs";
 import { readEntries } from "../mcp/cleanroom.mjs";
@@ -753,7 +753,7 @@ for (const [slug, expectNote, label] of [
   ["v0-7-0", null, "plan_commit has no notes for v0-7-0"],
 ]) {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { flight: slug } });
+  const plan = plannedRepo({ config: { flight: slug, constraints: [ONE_RULE] } });
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
   writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -770,7 +770,7 @@ for (const [slug, expectNote, label] of [
 
 {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { flight: "w1" } });
+  const plan = plannedRepo({ config: { flight: "w1", constraints: [ONE_RULE] } });
   writeFile(repo, "docs/SPEC.md", readFile(repo, "docs/SPEC.md") + "\nVersion: 0.8.1 Status: draft\n");
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
@@ -795,7 +795,7 @@ for (const [slug, expectNote, label] of [
 
 {
   const repo = specRepo();
-  const plan = plannedRepo(); // only for its generated texts
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE] } }); // only for its generated texts
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
   writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -812,7 +812,7 @@ for (const [slug, expectNote, label] of [
 {
   // the branch the plan is committed on must be one run_start accepts
   const copyPlan = (repo) => {
-    const plan = plannedRepo();
+    const plan = plannedRepo({ config: { constraints: [ONE_RULE] } });
     writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
     writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
     writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -1183,6 +1183,42 @@ for (const [label, patch] of [
       eq("offer" in stateOf(halted), false, "halt results are not counted");
     });
   }
+}
+
+// ---------------------------------------------------------------- a plan with no constraint rules is refused (P3-08)
+
+{
+  // the harness's plan already has a "## Decisions" section holding "- none": a test swaps that line or appends another section
+  const planWith = (config, { line = "- none", tail = "" } = {}) => {
+    const repo = specRepo();
+    writeFile(repo, "docs/PLAN.md", planDoc(DEFAULT_TASKS).replace("- none", line) + tail);
+    writeFile(repo, "docs/PROGRESS.md", progressDoc(DEFAULT_TASKS));
+    writeFile(repo, "docs/kukulu.json", JSON.stringify({ verify: ["true"], ...config }));
+    writeFile(repo, "CLAUDE.md", "# rules\n");
+    return repo;
+  };
+  const TEXT = 'docs/kukulu.json has no constraint rules, so kukulu_verify would check nothing mechanically. Write at least one rule from the principles in SPEC section 3. If none of them can be a line pattern, add a line starting "No constraints:" with the reason under ## Decisions in docs/PLAN.md';
+  const refused = async (repo, label) => {
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ rpc }) => {
+      const e = (await rpc("tools/call", { name: "kukulu_plan_commit", arguments: {} })).result;
+      const problem = (e.structuredContent?.problems ?? []).find((p) => p.check === "constraints");
+      eq(Boolean(e.isError) + "|" + problem?.message + "|" + git(repo, ["rev-parse", "HEAD"]), `true|${TEXT}|${head}`, label);
+    });
+  };
+  const accepted = async (repo, label) => {
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_plan_commit");
+      ok(!r.error && Boolean(r.commit), label + (r.error ? `: ${r.error}` : ""));
+    });
+  };
+  await refused(planWith({}), "a config with no constraints key is refused with the text, and nothing is committed");
+  await refused(planWith({ constraints: [] }), "an empty constraints array is refused");
+  await accepted(planWith({}, { line: "No constraints: this is a documentation-only flight" }), "a No constraints: line under Decisions is accepted");
+  await accepted(planWith({}, { line: "- No constraints: this is a documentation-only flight" }), "a bulleted - No constraints: line is accepted");
+  await refused(planWith({}, { line: "No constraints:   " }), "No constraints: with nothing after the colon is refused");
+  await refused(planWith({}, { tail: "\n## Notes\n\nNo constraints: not here\n" }), "the line outside the Decisions section does not count");
+  await accepted(planWith({ constraints: [ONE_RULE] }), "one rule and no line is accepted");
 }
 
 // ---------------------------------------------------------------- pre-0.6.0 layout and recorded flights (RN-06)

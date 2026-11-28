@@ -5760,6 +5760,15 @@ function validatePlanTexts({ planText, progressText, configRaw, configError, cla
   if (progressText == null) add("files", "docs/PROGRESS.md is missing");
   if (configRaw == null && !configError) add("files", "docs/kukulu.json is missing");
   if (configError) add("config", configError);
+  // A plan with no mechanical rule checks nothing mechanically; the plan may instead say, under Decisions, why none can be one (SPEC U-07).
+  if (configRaw && typeof configRaw === "object" && !configError && (!Array.isArray(configRaw.constraints) || configRaw.constraints.length === 0)) {
+    const lines = planText == null ? [] : planText.split("\n");
+    const from = lines.findIndex((l) => l.trim() === "## Decisions");
+    const section = from < 0 ? [] : lines.slice(from + 1, (() => { const next = lines.findIndex((l, i) => i > from && /^## /.test(l)); return next < 0 ? lines.length : next; })());
+    if (!section.some((l) => /^(?:- )?No constraints:\s*\S/.test(l))) {
+      add("constraints", 'docs/kukulu.json has no constraint rules, so kukulu_verify would check nothing mechanically. Write at least one rule from the principles in SPEC section 3. If none of them can be a line pattern, add a line starting "No constraints:" with the reason under ## Decisions in docs/PLAN.md');
+    }
+  }
   if (!claudeExists) add("claude", "CLAUDE.md does not exist at the repository root; the implementer reads it first");
   // An archive already under this slug would make kukulu_flight_archive refuse at the very end of the flight.
   const slug = configRaw?.flight;
