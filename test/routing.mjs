@@ -288,6 +288,45 @@ for (const [value, got, label] of [
   }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: RUNNERS_OK, roles }) } });
 }
 
+// ---------------------------------------------------------------- session: what the session will send (P2-06)
+
+{
+  const CLEAR = { ANTHROPIC_BASE_URL: "", ANTHROPIC_DEFAULT_SONNET_MODEL: "", ANTHROPIC_DEFAULT_OPUS_MODEL: "", ANTHROPIC_DEFAULT_HAIKU_MODEL: "", ANTHROPIC_MODEL: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "", KUKULU_SANDBOX: "" };
+  const sessionOf = async (env, tool = "kukulu_config_show", roles = {}) => {
+    const repo = plannedRepo();
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call(tool); }, { env: { ...CLEAR, ...env, KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { roles }) } });
+    return out;
+  };
+  const MAPPED = { ANTHROPIC_DEFAULT_SONNET_MODEL: "s", ANTHROPIC_DEFAULT_OPUS_MODEL: "o", ANTHROPIC_DEFAULT_HAIKU_MODEL: "h" };
+
+  const a = await sessionOf({ ANTHROPIC_BASE_URL: "http://user:pw@router.local:3456/v1?x=1", ...MAPPED, ANTHROPIC_MODEL: "m" });
+  eq(JSON.stringify(a.session.aliases) + "|" + a.session.baseUrl + "|" + a.session.model, '{"sonnet":"s","opus":"o","haiku":"h"}|router.local:3456|m', "session reports the base URL's host and port and the three aliases");
+  eq(a.session.notes.filter((n) => /not mapped/.test(n)).length, 0, "...with no alias note when all three are mapped");
+  const none = await sessionOf({});
+  eq(none.session.baseUrl + "|" + none.session.notes.filter((n) => /alias/.test(n)).length, "null|0", "no base URL gives baseUrl null and no alias note");
+  const one = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ANTHROPIC_DEFAULT_SONNET_MODEL: "s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "h" });
+  eq(one.session.notes[0], "this session sends its requests to router.local:3456, and the opus alias is not mapped (ANTHROPIC_DEFAULT_OPUS_MODEL is unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the variable to a model the runner serves", "one unmapped alias gives the one-alias line");
+  const three = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456" });
+  eq(three.session.notes[0], "this session sends its requests to router.local:3456, and the sonnet, opus and haiku aliases are not mapped (ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL and ANTHROPIC_DEFAULT_HAIKU_MODEL are unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the variables to models the runner serves", "three unmapped aliases give one line naming all three");
+  const two = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ANTHROPIC_DEFAULT_OPUS_MODEL: "o" });
+  like(two.session.notes[0], /the sonnet and haiku aliases are not mapped \(ANTHROPIC_DEFAULT_SONNET_MODEL and ANTHROPIC_DEFAULT_HAIKU_MODEL are unset\)\./, "two give the two-alias wording");
+  const home = await sessionOf({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" });
+  eq(home.session.notes.filter((n) => /alias|anthropic runner/.test(n)).length, 0, "api.anthropic.com as the base URL gives no alias note");
+  const routed = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ...MAPPED });
+  eq(routed.session.notes.join("|").includes("planner is routed to opus on the anthropic runner, but this session sends every request to router.local:3456"), true, "a role on the anthropic runner behind another base URL is noted");
+  const same = await sessionOf({}, "kukulu_config_show", { implementer: { model: "x/m" }, reviewer: { model: "x/m" } });
+  eq(same.session.notes.includes("the reviewer and the implementer are both x/m; general mode allows it, and a review by the implementer's own model has been seen to pass faults an independent check found"), true, "the reviewer on the implementer's model is noted");
+  const differ = await sessionOf({}, "kukulu_config_show", { implementer: { model: "x/m" }, reviewer: { model: "x/n" } });
+  eq(differ.session.notes.filter((n) => /both/.test(n)).length, 0, "...and not when they differ");
+  const secret = await sessionOf({ ANTHROPIC_BASE_URL: "http://uuser:URLPASS-77@router.local:3456", ANTHROPIC_AUTH_TOKEN: "TOKEN-MARKER-1", ANTHROPIC_API_KEY: "KEY-MARKER-2", ...MAPPED });
+  ok(!JSON.stringify(secret).match(/TOKEN-MARKER-1|KEY-MARKER-2|URLPASS-77|uuser/), "a token variable's value is never in the result");
+  const sandboxed = await sessionOf({ KUKULU_SANDBOX: "kukulu-x", KUKULU_SANDBOX_ENGINE: "docker", ANTHROPIC_BASE_URL: "http://router.local:3456" });
+  eq(sandboxed.session, null, "session is null with KUKULU_SANDBOX set");
+  const sync = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456" }, "kukulu_agents_sync");
+  eq(JSON.stringify(sync.session), JSON.stringify(three.session), "kukulu_agents_sync carries the same session");
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {

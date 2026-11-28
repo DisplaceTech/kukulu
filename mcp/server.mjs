@@ -1759,6 +1759,40 @@ function ensureMcpAllowRule() {
   return "added";
 }
 
+/**
+ * What the session this server runs under will send: the host of its base URL, its model aliases and the notes that follow
+ * from them (SPEC A-05). It reads only the model and base-URL variables, never a token, and never refuses. Behind the
+ * sandbox the server cannot see the harness's environment, so the answer is null there.
+ */
+function sessionInfo(r) {
+  if (envVar("SANDBOX")) return null;
+  let url = null;
+  try {
+    url = process.env.ANTHROPIC_BASE_URL ? new URL(process.env.ANTHROPIC_BASE_URL) : null;
+  } catch {
+    url = null;
+  }
+  const baseUrl = url ? url.host : null;
+  const aliases = { sonnet: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL || null, opus: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL || null, haiku: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL || null };
+  const notes = [];
+  const elsewhere = url !== null && url.hostname !== "api.anthropic.com";
+  if (elsewhere) {
+    const unmapped = ["sonnet", "opus", "haiku"].filter((a) => aliases[a] === null);
+    if (unmapped.length) {
+      const vars = unmapped.map((a) => `ANTHROPIC_DEFAULT_${a.toUpperCase()}_MODEL`);
+      const list = (xs) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+      notes.push(`this session sends its requests to ${baseUrl}, and the ${list(unmapped)} ${unmapped.length === 1 ? "alias is" : "aliases are"} not mapped (${list(vars)} ${unmapped.length === 1 ? "is" : "are"} unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the ${unmapped.length === 1 ? "variable to a model" : "variables to models"} the runner serves`);
+    }
+    for (const role of ROLES) {
+      if (r.roles[role].runner === "anthropic") notes.push(`${role} is routed to ${r.roles[role].model} on the anthropic runner, but this session sends every request to ${baseUrl}`);
+    }
+  }
+  if (r.roles.reviewer.model === r.roles.implementer.model) {
+    notes.push(`the reviewer and the implementer are both ${r.roles.reviewer.model}; general mode allows it, and a review by the implementer's own model has been seen to pass faults an independent check found`);
+  }
+  return { baseUrl, aliases, model: process.env.ANTHROPIC_MODEL || null, notes };
+}
+
 function configShow() {
   const r = resolveRouting();
   const generated = agentsOnDisk();
@@ -1788,6 +1822,7 @@ function configShow() {
     archive: cfg().policies.archive,
     policies: resolvePolicies().policies,
     policySources: resolvePolicies().sources,
+    session: sessionInfo(r),
     table: routingTable(r),
   };
 }
@@ -1864,6 +1899,7 @@ function agentsSync() {
     unchanged,
     restartRequired,
     exclude: excludeResult,
+    session: sessionInfo(r),
     table: routingTable(r),
   };
 }
@@ -6074,11 +6110,11 @@ const TOOLS = [
   },
   {
     name: "kukulu_agents_sync",
-    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), without which a subagent's first kukulu_status call is denied under any permission mode.",
+    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), without which a subagent's first kukulu_status call is denied under any permission mode.",
     inputSchema: S({}),
     fn: agentsSync,
   },
-  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Read-only.", inputSchema: S({}), fn: configShow },
+  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Also `session`: the host of the session's ANTHROPIC_BASE_URL, its model aliases and notes on unmapped aliases, roles it cannot reach and a reviewer on the implementer's model (null behind the sandbox). Read-only.", inputSchema: S({}), fn: configShow },
   { name: "kukulu_metrics", description: "The flight's metrics object (docs/metrics.md): outcome, wall time, rounds, per-role token use and model wait time, tasks, friction and the tree, computed now from what is on disk. Read-only: writes nothing and makes no commit.", inputSchema: S({}), fn: metricsTool },
 ];
 

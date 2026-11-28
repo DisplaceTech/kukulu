@@ -621,6 +621,8 @@ The merged routing config, read-only, with the source of every value.
 
 Each role's `activate` is `none`, `warm` or `shape` (a runner's `activate` of `"shape"` warms the model exactly as `"warm"` does), also in the `table`.
 
+`session` is `{ baseUrl, aliases: { sonnet, opus, haiku }, model, notes }`, read from the server's own environment: `baseUrl` is the host (and port) of `ANTHROPIC_BASE_URL`, `aliases` the three `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` variables, `model` `ANTHROPIC_MODEL`, each `null` when unset; no token variable is read. `notes` holds one line for each that applies: unmapped aliases behind a base URL that is not `api.anthropic.com`, a role routed to the `anthropic` runner behind such a base URL, and a reviewer on the implementer's model. It never refuses or halts, and is `null` when `KUKULU_SANDBOX` is set (the server then cannot see the harness's environment). `kukulu_agents_sync` returns the same `session`.
+
 `agentsGenerated` is the same field `kukulu_status` returns. `agentsStale` lists roles whose generated file exists but no longer matches what `kukulu_agents_sync` would write for the current config. `permissionRule` is `"present"` when either settings file already covers the MCP allow rule, else `"missing"`. This tool writes nothing, so both are reported, not fixed; only `kukulu_agents_sync` writes.
 
 **Refuses when:** the same conditions as `kukulu_agents_sync`, with the same messages.

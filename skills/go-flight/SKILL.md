@@ -27,7 +27,7 @@ Apply the review-loop bounds with `kukulu_flight_options` — never by editing `
 
 ## Before the loop
 
-Call `kukulu_agents_sync` once and print its `table` value verbatim, so the transcript shows which model runs each role.
+Call `kukulu_agents_sync` once and print its `table` value verbatim, so the transcript shows which model runs each role. Then print each line of its `session.notes` on its own line, prefixed with `note:` and a space; print nothing when `session` is `null` or has no notes. The skill decides nothing from them.
 
 - If it returns an error: print the error and stop. A human must fix the routing config; `kukulu_config_show` explains the merge.
 - If its `permissions` field starts with `"failed:"`: call `kukulu_feedback_log` with `stage: "controller"`, `category: "permission-sync"`, and that message, then print it and stop — a human must fix `.claude/settings.local.json` before a subagent's first `kukulu_status` call would be allowed anyway.

@@ -30,7 +30,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-03 The shape check in kukulu_next
 - [x] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [x] P2-05 The agent file names the served id
-- [ ] P2-06 session: what the session will send
+- [~] P2-06 session: what the session will send
 - [ ] P2-07 A runner's effort level
 - [ ] P2-08 Phase 2 end: push and record the manual checks
 - [ ] P3-01 permissions in the global file
