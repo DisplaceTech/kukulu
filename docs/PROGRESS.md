@@ -26,7 +26,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-08 kukulu_next rewrites the archived metrics after the summarizer
 - [x] P1-09 Phase 1 end: push and record the manual check
 - [x] P2-01 runner-probe.mjs --shape
-- [ ] P2-02 activate: "shape"
+- [x] P2-02 activate: "shape"
 - [ ] P2-03 The shape check in kukulu_next
 - [ ] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [ ] P2-05 The agent file names the served id
@@ -158,3 +158,7 @@ Manual check: NOT VERIFIED (human): a general-mode flight that archives ends wit
 ### P2-01 — 87d3ceb
 
 runner-probe.mjs gains --shape (SHAPE_MAX_TOKENS export with comment above, HARNESS_SHAPE export, code via randomBytes(4), output fields toolUse/delivered/stop/checkedAgainst/covers). Exactly-one-mode check now reads "give exactly one of --models, --warm <served id> and --shape <served id>". Fixtures test/fixtures/runners/{template-error-400.json,unknown-model-404.json,README.md}. Docs in routing.md avoid naming the readiness tool by identifier. Comment above the export avoids the number 512 (constraint). Real-runner IT step prints the # shape line.
+
+### P2-02 — 5185813
+
+validateRunners accepts activate none/warm/shape (refusal text "must be "none", "warm" or "shape""); endpoint and MCP-timeout checks apply to anything but none; the missing-endpoint message names the actual value. activateRunner treats shape as warm. Existing routing assertion for the refusal text updated. Docs: routing.md runner table, mcp-tools config_show, kukulu_next description. Tests added in routing and state.
