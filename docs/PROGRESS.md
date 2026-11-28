@@ -24,7 +24,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-06 Mutant counters
 - [x] P1-07 kukulu_review_submit refuses a submission that hides survivors
 - [x] P1-08 kukulu_next rewrites the archived metrics after the summarizer
-- [ ] P1-09 Phase 1 end: push and record the manual check
+- [x] P1-09 Phase 1 end: push and record the manual check
 - [ ] P2-01 runner-probe.mjs --shape
 - [ ] P2-02 activate: "shape"
 - [ ] P2-03 The shape check in kukulu_next
@@ -149,3 +149,8 @@ reviewSubmit takes survivorsReviewed (boolean check first), refuses a CHANGES RE
 ### P1-08 — e54a187
 
 closeArchivedSpan() in next(): for a done on an archived, unchanged-spec flight with an open span in the archived state, appends the end record (time of call, or archived.at when the archive predates PROCESS_STARTED_AT), rewrites archive METRICS.json when policies.metrics, one chore: flight metrics commit, pushBranch; failures are a metricsNote with rollback. Existing assertion changed: test/cleanroom.mjs P1-03 block now expects one chore: flight metrics commit instead of no HEAD movement. Docs: metrics.md, mcp-tools.md (+TOOLS description), operations.md.
+
+### P1-09 — d4a551b
+
+Push: pushed build/2026-11-28 to origin.
+Manual check: NOT VERIFIED (human): a general-mode flight that archives ends with a summarizer row in its archived METRICS.json and totals.missing empty.
