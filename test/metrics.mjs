@@ -395,7 +395,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const route = { implementer: { model: "spark/q", runner: "spark", locality: "local", family: "qwen" }, reviewer: { model: "opus", runner: "anthropic", locality: "remote", family: "claude" } };
   const build = (records, extra = {}) => buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records }, ...extra });
 
-  const b = build([rec("implementer", { "q-a": m(3, 100, 40, 10, 5), "q-b": m(1, 20, 10) }), rec("implementer", { "q-a": m(2, 5, 5) }, { activeMs: 5000 })]);
+  const b = build([rec("implementer", { "q-a": m(3, 100, 40, 10, 5), "q-b": m(1, 20, 10) }), rec("implementer", { "q-a": m(2, 5, 5) }, { activeMs: 5000, first: "2026-11-14T10:20:00.000Z" })]);
   eq(json([b.roles.implementer.requests, b.roles.implementer.input, b.roles.implementer.output, b.roles.implementer.cacheRead, b.roles.implementer.cacheWrite]), "[6,125,55,10,5]", "a role's entry sums its records' models");
   eq(json(b.roles.implementer.reported), '["q-a","q-b"]', "...and lists the reported models sorted");
   eq(b.roles.implementer.activeSeconds + "|" + b.roles.implementer.outputPerActiveSecond, "15|3.7", "outputPerActiveSecond is output over active seconds, to one decimal (55 / 15 s)");
@@ -432,10 +432,10 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(build([opusRec(), rec("implementer", { "q-a": m(1, 1, 1) })]).totals.cost, null, "...and is null when one of them has no cost");
   eq(buildMetrics({}).totals.cost, null, "...or when no role has records");
   const ctl = build([rec("controller", { x: m(1, 10, 1) }, { session: "A" }), rec("controller", { x: m(2, 30, 2) }, { session: "A" }), rec("controller", { x: m(4, 5, 4) }, { session: "B" })]);
-  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
+  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, superseded: 0, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
   const rep = (source) => buildMetrics({ routing: route, usage: { source, chainHead: null, records: [rec("implementer", { x: m(1, 10, 1) }), rec("implementer", { x: m(3, 30, 3) })] } });
   eq(rep("usage.jsonl").roles.implementer.requests + "|" + rep("usage.jsonl").usage.records, "3|1", "in general mode a later record with the same session, agent and first supersedes the earlier one");
-  eq(rep("chain").roles.implementer.requests + "|" + rep("chain").usage.records, "4|2", "from the chain every role record is summed");
+  eq(rep("chain").roles.implementer.requests + "|" + rep("chain").usage.records + "|" + rep("chain").usage.superseded, "3|1|1", "from the chain the same rule applies: a later stop of the same agent replaces the earlier one (P4-02)");
   const bad = build([rec("implementer", { x: m(1, 1, 1) }), { v: 1, harness: "claude-code", session: null, agent: null, role: "implementer", error: "ENOENT" }, { ...rec("implementer", { x: m(9, 9, 9) }), v: 2 }, "junk", null]);
   eq(bad.roles.implementer.requests + "|" + bad.usage.records, "1|1", "an error record and an invalid record are not counted");
   eq(build([rec("implementer", { x: m(1, 1, 1) }, { activeMs: null })]).roles.implementer.outputPerActiveSecond, null, "outputPerActiveSecond is null without active time");
@@ -803,6 +803,33 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   delete old.friction.stageReoffers;
   const rows = compareMetrics(fresh, old).sections.friction.filter((r) => /^(activateFailures|stageReoffers|repeatRefusals)$/.test(r.label));
   eq(JSON.stringify(rows.map((r) => [r.label, r.a, r.b])), '[["activateFailures",null,null],["stageReoffers",2,"not recorded"],["repeatRefusals",1,1]]', "the comparison's stageReoffers row follows activateFailures and precedes repeatRefusals");
+}
+
+{
+  // a chain whose implementer stopped twice (same session and first request, the second holding more) and whose reviewer stopped once
+  const mm = (requests, input, output) => ({ requests, input, output, cacheRead: 0, cacheWrite: 0 });
+  const record = (role, first, models, extra = {}) => ({ v: 1, harness: "claude-code", session: "s-1", agent: `kukulu-${role}`, role, stage: "implement", round: 0, models, first, last: "2026-01-01T00:09:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: null, ...extra });
+  const entryOf = (r) => ({ kind: "usage", role: r.agent ?? "session", session: r.session, data: { ...r, source: undefined } });
+  const records = [
+    record("implementer", "2026-01-01T00:00:00.000Z", { "m-a": mm(2, 10, 5) }),
+    record("implementer", "2026-01-01T00:00:00.000Z", { "m-a": mm(5, 30, 12) }),
+    record("reviewer", "2026-01-01T00:05:00.000Z", { "m-b": mm(1, 4, 2) }),
+  ];
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" }, reviewer: { model: "y", runner: "spark", locality: "local", family: "y" } };
+  const build2 = (source, recs) => buildMetrics({ routing: route, usage: { source, chainHead: null, records: recs } });
+  const fromChain = build2("chain", records);
+  eq(JSON.stringify([fromChain.roles.implementer.requests, fromChain.roles.implementer.input, fromChain.usage.superseded, fromChain.usage.records]), "[5,30,1,2]", "from the chain, an implementer that stopped twice gives the second record's sums and usage.superseded 1");
+  const fromFile = build2("usage.jsonl", records);
+  eq(JSON.stringify([fromFile.roles.implementer, fromFile.usage]), JSON.stringify([fromChain.roles.implementer, { ...fromChain.usage, source: "usage.jsonl" }]), "from usage.jsonl the same two records give the same result");
+  const distinct = build2("chain", [records[0], { ...records[1], first: "2026-01-01T00:07:00.000Z" }]);
+  eq(JSON.stringify([distinct.roles.implementer.requests, distinct.usage.superseded]), "[7,0]", "records with a different first are both counted and supersede nothing");
+  const ctl = (n) => record("implementer", "2026-01-01T00:00:00.000Z", { x: mm(n, 1, 1) }, { agent: null, role: "controller", session: "c-1" });
+  const withCtl = build2("chain", [ctl(1), ctl(2), records[2]]);
+  eq(withCtl.usage.superseded + "|" + withCtl.roles.controller.requests, "0|2", "the controller's earlier records are not counted in superseded");
+  const chainEntries = records.map(entryOf);
+  const rolesFromLog = rolesUsage(chainEntries, "last-stop");
+  eq(["implementer", "reviewer"].every((r) => fromChain.roles[r].requests === rolesFromLog[r].usage.requests && fromChain.roles[r].input === rolesFromLog[r].usage.input && fromChain.roles[r].output === rolesFromLog[r].usage.output), true, "each role's token sums equal rolesUsage(entries, last-stop)");
+  eq(buildMetrics({ routing: route }).usage, null, "no usage input gives usage null");
 }
 
 finish();

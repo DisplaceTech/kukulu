@@ -80,7 +80,6 @@ A role is priced only on the `anthropic` runner, so a local runner that serves a
 - Tokens of other subagents a stage spawns are not counted.
 - `outputPerActiveSecond` is output over the time spent waiting on a model, which includes prefill and the network; it is not decode speed.
 - In clean-room mode the summarizer's record and the controller's last stops are not in the chain: the summarizer seals it, so its attestation and the archive come before it stops, and an entry for its own usage would fall after the last signed checkpoint and outside the bundle. Its role stays in `totals.missing`.
-- Clean-room sums count a re-blocked agent's earlier stops again, as check 12 does, while general mode keeps the last record per transcript.
 - `cost` is `null` for local runners and for any model the rate table does not list. A priced cost is an estimate at list prices: it ignores batch, fast-mode and partner pricing, Haiku 5.5's above-100K tier and subscription billing, and prices every cache write at the 1-hour TTL.
 - With `activate: "none"` a model load hides inside a stage's first request and inflates `activeMs`.
 
@@ -110,7 +109,7 @@ A counters file that cannot be written is a `countersNote` on the tool's result 
 
 `buildMetrics` in `mcp/metrics.mjs` turns plain data into one object. It reads no file and no clock, and a missing input is a `null` field, never a zero: a role with no usage record has `usage: null` and `null` token fields, and `totals` sums only the roles that have records. It holds counts, timestamps and content hashes, never a commit hash. The table gives every field by its dotted path (`<role>`, `<stage>`, `<runner>` and `<category>` stand for the keys of a map) and where it comes from.
 
-Counted usage records are the valid, non-error ones. The controller keeps only the last record of each session. In general mode (`usage.jsonl`) a later record with the same `session`, `agent` and `first` supersedes an earlier one; from the chain every role record is summed, as the verifier's role recount does.
+Counted usage records are the valid, non-error ones. The controller keeps only the last record of each session. In both modes (the chain and `usage.jsonl`) a later role-agent record with the same `session`, `agent` and `first` supersedes an earlier one, because an agent that stops again reports its whole transcript again; from 0.9.1 the attestation bundle's manifest follows the same rule (its `usageRule` is `last-stop`), so a clean-room flight's metrics and its bundle agree.
 
 | Field | Derived from |
 |---|---|
@@ -118,7 +117,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `plugin`, `flight` | the plugin's `package.json` version; `flight` in `docs/kukulu.json` |
 | `spec.title`, `spec.sha256` | the first heading of `docs/SPEC.md` and the SHA-256 of that file |
 | `harness[].name`, `harness[].version` | `state.harness`, else `[{ name: "unknown", version: null }]` |
-| `usage.source`, `usage.records`, `usage.chainHead` | where the usage records were read from (`chain` or `usage.jsonl`), how many were summed after the rules below, and the chain's head hash; `null` without usage input |
+| `usage.source`, `usage.records`, `usage.superseded`, `usage.chainHead` | where the usage records were read from (`chain` or `usage.jsonl`), how many were summed after the rules below, how many role-agent records a later stop of the same agent replaced (the controller's earlier records are not counted in it), and the chain's head hash; `null` without usage input |
 | `mode`, `enforcement` | the genesis entry's `mode` (default `clean-room`) and `enforcement` (default `hook` for a genesis written before 0.8.0); `general` and `null` without a genesis |
 | `outcome.verdict`, `outcome.halted` | `state.verdict`, `state.halted` |
 | `outcome.reviews` | the length of `state.rounds` |

@@ -648,6 +648,8 @@ A role on a runner that has an `effort` key reports that level as its `effort` w
 
 The flight's metrics object, computed now from what is on disk. It writes nothing and makes no commit.
 
+A role agent that stopped more than once is counted by its last stop in both modes (the same rule the attestation bundle's `usageRule` names), and `usage.superseded` says how many records a later stop replaced.
+
 **Arguments:** none.
 
 **Returns:** the object of [metrics.md](./metrics.md#metricsjson): `v`, `plugin`, `flight`, `spec`, `harness`, `usage`, `mode`, `enforcement`, `outcome`, `wall`, `rounds`, `roles`, `totals`, `tasks`, `friction` and `tree`. Each field is documented there with its source. Each role's time is split into `activeSeconds` (model wait), `toolSeconds`, `longestToolSeconds`, `stageSeconds` and `otherSeconds`. A field the flight has no input for is `null`, never 0, and a role with no usage record is listed in `totals.missing`. In general mode the usage records are read from `.kukulu/metrics/usage.jsonl` (a line that does not parse is skipped). After `kukulu_flight_archive`, with no new flight started (no `docs/kukulu.json` and an empty live timeline), the state, config, feedback, task counts and spec are read from the archived flight's directory and the usage records from the live `.kukulu/metrics/`; once the next flight's first stage has started, the live flight is read again.

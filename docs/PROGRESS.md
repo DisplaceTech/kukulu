@@ -44,7 +44,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-09 policies.holdUnclassified and the hold before summarize
 - [x] P3-10 Phase 3 end: push and record the manual checks
 - [x] P4-01 rolesUsage takes a rule, and the manifest names it
-- [ ] P4-02 One supersede rule in the metrics, and usage.superseded
+- [~] P4-02 One supersede rule in the metrics, and usage.superseded
 - [ ] P4-03 A zero-token model entry is not a request
 - [ ] P4-04 usage.unread
 - [ ] P4-05 A cost is called an estimate, and the comparison's header lines

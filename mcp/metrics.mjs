@@ -216,7 +216,11 @@ export function priceModels(models) {
   return Math.round(total * 1e6) / 1e6;
 }
 
-/** The records that count: valid full records, the controller's last per session, and in general mode the last of a repeated stop. */
+/**
+ * The records that count: valid full records, the controller's last per session, and, in both modes, a role agent's last
+ * stop (a record supersedes an earlier one with the same session, agent and first request). `superseded` is how many
+ * role-agent records that rule dropped.
+ */
 function countedRecords(usage) {
   const valid = (Array.isArray(usage?.records) ? usage.records : []).filter((r) => isObj(r) && !("error" in r) && validateUsageRecord(r).length === 0);
   const lastOf = (list, keyOf) => {
@@ -226,14 +230,16 @@ function countedRecords(usage) {
   };
   const controller = lastOf(valid.filter((r) => r.role === "controller"), (r) => String(r.session));
   const others = valid.filter((r) => r.role !== "controller");
-  return [...(usage.source === "usage.jsonl" ? lastOf(others, (r) => JSON.stringify([r.session, r.agent, r.first])) : others), ...controller];
+  const stops = lastOf(others, (r) => JSON.stringify([r.session, r.agent, r.first]));
+  return { records: [...stops, ...controller], superseded: others.length - stops.length };
 }
 
 // The timeline stage each role's own time is measured by; the controller has none.
 const STAGE_OF_ROLE = { planner: "plan", implementer: "implement", reviewer: "review", summarizer: "summarize" };
 
 function rolesAndTotals(usage, routing, spans = null) {
-  const records = usage ? countedRecords(usage) : [];
+  const counted = usage ? countedRecords(usage) : { records: [], superseded: 0 };
+  const records = counted.records;
   const roles = {};
   const missing = [];
   const sums = { requests: 0, input: 0, output: 0, cost: 0 };
@@ -296,6 +302,7 @@ function rolesAndTotals(usage, routing, spans = null) {
   const any = missing.length < USAGE_ROLES.length;
   return {
     count: records.length,
+    superseded: counted.superseded,
     roles,
     totals: { requests: any ? sums.requests : null, input: any ? sums.input : null, output: any ? sums.output : null, cost: any && costKnown ? Math.round(sums.cost * 1e6) / 1e6 : null, missing },
   };
@@ -327,7 +334,7 @@ export function buildMetrics(inputs = {}) {
     flight: i.flight ?? null,
     spec,
     harness: state && Array.isArray(state.harness) && state.harness.length ? state.harness : [{ name: "unknown", version: null }],
-    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, chainHead: usageIn.chainHead ?? null } : null,
+    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, superseded: per.superseded, chainHead: usageIn.chainHead ?? null } : null,
     mode: genesis ? (genesis.mode ?? "clean-room") : "general",
     enforcement: genesis ? ("enforcement" in genesis ? genesis.enforcement : "hook") : null,
     outcome: {
