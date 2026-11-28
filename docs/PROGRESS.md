@@ -33,7 +33,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-06 session: what the session will send
 - [x] P2-07 A runner's effort level
 - [x] P2-08 Phase 2 end: push and record the manual checks
-- [~] P3-01 permissions in the global file
+- [x] P3-01 permissions in the global file
 - [ ] P3-02 kukulu_agents_sync writes the allow list and the mode
 - [ ] P3-03 The headless ceiling
 - [ ] P3-04 A repeated call is refused and halts the flight
@@ -191,3 +191,7 @@ Manual check: NOT VERIFIED (human), four checks:
 (2) a capture of what the installed Claude Code sends from an interactive session with the plugin loaded has no content item type the shape lacks (if it has, covers and checkedAgainst are out of date);
 (3) with a runner's effort set, does the level reach the runner's request;
 (4) KUKULU_RUNNER_IT=1 against a real runner: it timed out once in initialize and passed on the next run, and the cause was not found.
+
+### P3-01 — 0802f42
+
+validatePermissions (one validator for the global block and each profile's), run from resolveRouting; resolveRouting().permissions {mode, allow, source} with per-key profile replacement; cfgFrom refuses a project permissions key with globalConfigPath(); config_show returns permissions. validateRolesBlock skips permissions in a profile. Docs: operations.md rows, routing.md paragraph, mcp-tools config_show; plugin test branch added outside the cfg-keys loop (permissions is not a cfg() output key). Nothing written to settings yet (P3-02).
