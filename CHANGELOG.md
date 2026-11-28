@@ -4,7 +4,7 @@ All notable changes to this plugin. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.9.1] — 2026-11-28
 
 ### Added
 
@@ -29,7 +29,6 @@ All notable changes to this plugin. Format follows
 - The comparison says when a flight's reviewer ran on its implementer's model (C-07).
 - Cache-read, cache-write, tool-call and API-error rows in the comparison, and `totals.cacheRead` and `totals.cacheWrite` (C-05).
 - `kukulu_plan_commit({ dryRun: true })` checks a plan and its constraints, fixtures and scan included, without committing anything (C-08).
-- 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed
 
@@ -45,6 +44,8 @@ All notable changes to this plugin. Format follows
 - `kukulu_plan_commit` refuses a plan with no constraint rules and no stated reason (U-07).
 - `policies.holdUnclassified` holds a clean-room flight before its summary until every denied call has a verdict (U-08, patent pending).
 - A generated agent file names the served id for a role on a configured runner, so the probe and the stage ask for one id; run `kukulu_agents_sync` after updating (A-04).
+- A test pins that a profile's `push` and `pr` policies reach `state.policies` and are obeyed by `kukulu_run_finish` (C-12).
+- The documentation covers what the three flights found: local-runners.md (layouts, variables, the two template faults, permission mode, headless flights, effort, what has been tried), sandbox.md (signing in, the home volume, recording a verdict), metrics.md, cleanroom.md, operations.md (the installed version, reviewing an archived flight), the README upgrade section and a link check in docs/spikes/P5-07.md (D-01 to D-07).
 
 ### Fixed
 

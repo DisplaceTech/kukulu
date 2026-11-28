@@ -676,6 +676,14 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
   ok(/The server exposes twenty-seven tools\./.test(readme), "README still says twenty-seven tools");
 }
 {
+  const entry = read("CHANGELOG.md").split(/^## \[/m)[1];
+  ok(/^0\.9\.1\]/.test(entry) && !/^### Breaking changes/m.test(entry), "the 0.9.1 entry has no Breaking changes heading");
+  ok(/finish or archive it before updating/.test(entry) && /kukulu_agents_sync/.test(entry), "...and tells a clean-room user to finish or archive first, and to run kukulu_agents_sync");
+  ok(read("docs/mcp-tools.md").startsWith("# MCP tool reference\n\nTwenty-seven tools"), "mcp-tools.md still opens with Twenty-seven tools");
+  const cited = [..."S-01 S-02 S-03 S-04 S-05 R-01 R-02 R-03 R-04 R-05 R-06 A-01 A-02 A-03 A-04 A-05 A-06 U-01 U-02 U-03 U-04 U-05 U-06 U-07 U-08 C-01 C-02 C-03 C-04 C-05 C-06 C-07 C-08 C-09 C-10 C-11 C-12 D-01 D-07".split(" ")];
+  eq(cited.filter((id) => !entry.includes(id)).join(","), "", "...and every built requirement has a line citing it");
+}
+{
   const swap = read("templates/runners/llama-swap.example.yaml");
   like(swap.split("\n")[1], /Checked against llama-swap v\d+/, "the llama-swap template names the release it was checked against");
   ok(/persistent: true/.test(swap) && /swap: true/.test(swap) && /swap: false/.test(swap), "...has a persistent group and a swapping group");

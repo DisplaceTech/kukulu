@@ -104,7 +104,7 @@ if (envVar("CONTROLLER_SOCKET")) {
 }
 
 // Keep in sync with .claude-plugin/plugin.json and package.json; test/plugin.mjs checks it.
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
 
 // When this process started: an archive made before it began was closed by an earlier process, so its open summarize span ended when it was archived, not now.
 const PROCESS_STARTED_AT = Date.now();
