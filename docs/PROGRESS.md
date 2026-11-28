@@ -13,7 +13,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-06 Measure the genesis step against GENESIS_WAIT_MS
 - [x] P0-07 Nothing is appended before the genesis
 - [x] P0-08 Credentials reach the engine by name
-- [ ] P0-09 stop --remove-home, and the integration step leaves no volume
+- [x] P0-09 stop --remove-home, and the integration step leaves no volume
 - [ ] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
 - [ ] P0-11 Phase 0 end: push and record the manual checks
 - [ ] P1-01 Three notes on the logger
@@ -101,3 +101,7 @@ Added hasGenesis (reads only the first line), appendAfterGenesis (the only appen
 ### P0-08 — 21a2629
 
 planFor gains credentials (CREDENTIAL_ENV filtered by set); containerArgs pushes -e NAME after the fixed -e NAME=value loop. Existing credential-order test now expects bare names. Four new assertions plus a calls.log check through sandboxMain. Constraint sandbox-credentials-by-name active and green.
+
+### P0-09 — 59e1c85
+
+stop accepts --remove-home (volume rm kukulu-<id>-home after stop; failure ignored; prints "sandbox stop: ok (home volume removed)"); USAGE updated; the integration step's finally runs stop --remove-home before rmi. 5 new assertions. Verified with the sandbox suite and pre-commit only (change is confined to sandbox.mjs; full verify runs at later tasks). Manual check NOT VERIFIED (human): real-docker integration step leaves no volume.
