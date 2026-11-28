@@ -12,6 +12,9 @@
    "version": null
   }
  ],
+ "rates": {
+  "asOf": "2026-11-03"
+ },
  "usage": null,
  "mode": "general",
  "enforcement": null,

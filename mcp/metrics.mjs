@@ -212,7 +212,7 @@ export function priceModels(models) {
   let total = 0;
   for (const [name, m] of Object.entries(models)) {
     const tokens = m.input + m.output + m.cacheRead + m.cacheWrite;
-    if (tokens === 0) continue; // an API-error row (`<synthetic>`) bills nothing
+    if (tokens === 0) continue; // an API-error row (`<synthetic>`) costs nothing
     const r = rateFor(name);
     if (!r) return null;
     total += (m.input * r.input + m.output * r.output + m.cacheRead * r.cacheRead + m.cacheWrite * r.input * CACHE_WRITE_MULTIPLIER) / 1e6;
@@ -355,6 +355,7 @@ export function buildMetrics(inputs = {}) {
     flight: i.flight ?? null,
     spec,
     harness: state && Array.isArray(state.harness) && state.harness.length ? state.harness : [{ name: "unknown", version: null }],
+    rates: { asOf: RATES_AS_OF },
     usage: usageIn ? { source: usageIn.source ?? null, records: per.count, superseded: per.superseded, unread: unreadOf(usageIn), chainHead: usageIn.chainHead ?? null } : null,
     mode: genesis ? (genesis.mode ?? "clean-room") : "general",
     enforcement: genesis ? ("enforcement" in genesis ? genesis.enforcement : "hook") : null,
@@ -488,11 +489,20 @@ export function compareMetrics(a, b) {
 
   // The usage entries that could not be read, summed over the reasons (a null counts as 0), or "not recorded" for a file that has no usage.unread.
   const unreadSum = (m) => (isObj(m.usage) && isObj(m.usage.unread) ? Object.values(m.usage.unread).reduce((t, v) => t + (Number.isInteger(v) ? v : 0), 0) : NOT_RECORDED);
+  // the model the reviewer shares with the implementer, or null
+  const sameModelOf = (m) => (typeof m.roles?.reviewer?.model === "string" && m.roles.reviewer.model === m.roles?.implementer?.model ? m.roles.reviewer.model : null);
   const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null, unread: unreadSum(m) });
   const [ha, hb] = [head(A), head(B)];
   return {
     v: METRICS_VERSION,
-    header: { a: ha, b: hb, sameSpec: typeof ha.specSha256 === "string" && ha.specSha256 === hb.specSha256 },
+    header: {
+      a: ha,
+      b: hb,
+      sameSpec: typeof ha.specSha256 === "string" && ha.specSha256 === hb.specSha256,
+      // the date of each side's rate table (a file without rates never said), and the model a reviewer shared with its implementer
+      rates: { a: typeof A.rates?.asOf === "string" ? A.rates.asOf : NOT_RECORDED, b: typeof B.rates?.asOf === "string" ? B.rates.asOf : NOT_RECORDED },
+      sameModel: { a: sameModelOf(A), b: sameModelOf(B) },
+    },
     sections: { outcome, wall, rounds, roles, friction },
   };
 }

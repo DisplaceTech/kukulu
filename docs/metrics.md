@@ -37,8 +37,8 @@ This page covers the usage record (what one agent's use of models looks like onc
 | `round` | integer | The number of fix rounds finished when the open stage began, so the first review is round 0 | no stage is open, or no state is on disk |
 | `models` | object | Per model the endpoint reported: `requests`, `input`, `output`, `cacheRead`, `cacheWrite` | never (may be empty) |
 | `first`, `last` | string | Timestamps of the first and last counted request | no request was counted |
-| `activeMs` | integer | Time spent waiting on a model, excluding tool execution | the transcript has no timestamps |
-| `toolMs` | integer | Time spent waiting on tool calls, overlapping calls counted once | no tool call has both its use and its result in the transcript |
+| `activeMs` | integer | Time waiting on a model, excluding tool execution | the transcript has no timestamps |
+| `toolMs` | integer | Time waiting on tool calls, overlapping calls counted once | no tool call has both its use and its result in the transcript |
 | `longestToolMs` | integer | The longest single tool wait | the same |
 | `toolCalls` | integer | Tool uses | the format cannot say |
 | `toolErrors` | integer | Tool results flagged as errors | the format cannot say |
@@ -51,9 +51,9 @@ A transcript that cannot be read yields an error record with only `v`, `harness`
 
 An `assistant` row with `message.usage` is a request, and each `requestId` counts once, by its first row. The row's `message.model` names the `models` entry (`unknown` when absent), and its token counts add to that entry. A row the transcript flags as an API error is counted in `apiErrors` and, when it carries usage, as a request under its own model name. A `models` entry with no tokens at all (input, output, cache read and cache write all 0) is a request the runner refused: the record keeps it, but `roles.<role>.requests` and `roles.<role>.reported` leave it out, while `apiErrors` still counts the error.
 
-`toolMs` and `longestToolMs` come from the tool calls: a call runs from the timestamp of the row that holds its `tool_use` item to the timestamp of the first later row holding the `tool_result` item with that call's id. A call with no result row, or with a row that has no parseable timestamp, is skipped. `toolMs` is the length of the union of the intervals, so calls that overlap count once, and `longestToolMs` is the longest single interval; both are `null` when no call has both rows. A wait includes any time the harness spent asking for permission, and the adapter cannot tell that from the tool's own running time. A record written by 0.9.0 has neither key, and is read with both `null`.
+`toolMs` and `longestToolMs` come from the tool calls: a call runs from the timestamp of the row that holds its `tool_use` item to the timestamp of the first later row holding the `tool_result` item with that call's id. A call with no result row, or with a row that has no parseable timestamp, is skipped. `toolMs` is the length of the union of the intervals, so calls that overlap count once, and `longestToolMs` is the longest single interval; both are `null` when no call has both rows. A wait includes any time the harness took asking for permission, and the adapter cannot tell that from the tool's own running time. A record written by 0.9.0 has neither key, and is read with both `null`.
 
-`activeMs` is the time spent waiting on a model. The conversation rows are the `user` and `assistant` rows that have a timestamp, in file order. For each counted request, the time is the timestamp of the request's last conversation row minus the timestamp of the conversation row just before its first row. That includes prefill, decode and the network, and excludes tool execution. A request with no conversation row before it adds nothing, and `activeMs` is `null` when no request was timed.
+`activeMs` is the time waiting on a model. The conversation rows are the `user` and `assistant` rows that have a timestamp, in file order. For each counted request, the time is the timestamp of the request's last conversation row minus the timestamp of the conversation row just before its first row. That includes prefill, decode and the network, and excludes tool execution. A request with no conversation row before it adds nothing, and `activeMs` is `null` when no request was timed.
 
 `toolCalls` counts `tool_use` items, `toolErrors` counts `tool_result` items with `is_error` true, and `cost` is the sum of the counted rows' reported cost when every counted row has one. `stage` and `round` both come from the open span of `.kukulu/state.json`'s timeline at the time of the hook (its last record when that is a `start`), so a review that requested changes keeps its own round and not the next one's; with no open span both are `null`.
 
@@ -69,6 +69,8 @@ The logger also runs on `Stop`. A `Stop` record has `role: "controller"` and `ag
 
 ## Cost
 
+A cost in these metrics is an estimate at API list prices from logged token usage. It is not an invoice: it ignores batch, fast-mode and partner pricing and subscription plans, and it carries the date of the rate table that priced it (`rates.asOf`).
+
 Claude Code transcripts no longer carry a per-row cost, so a record usually arrives with `cost: null`. `buildMetrics` then prices the record from its `models` with `RATES` in `mcp/metrics.mjs`: Anthropic's first-party list prices in dollars per million tokens, as of `RATES_AS_OF` (an ⚠️ ASSUMPTION to refresh when prices change). Per model, `input`, `output` and `cacheRead` are priced at their own rates and `cacheWrite` at twice the input rate, the 1-hour TTL every recorded Claude Code session wrote with. A model is matched by its exact id, ignoring case, a `[…]` suffix and a `-YYYYMMDD` date. A model with tokens and no rate (a local model, or an id the table does not list) makes that record unpriced, while a model with no tokens at all (an API-error row) costs nothing.
 
 A role is priced only on the `anthropic` runner, so a local runner that serves a model under a `claude-*` name is never priced. The controller has no routed runner and is priced from its model names alone.
@@ -78,7 +80,7 @@ A role is priced only on the `anthropic` runner, so a local runner that serves a
 - Requests the controller makes after its last `Stop` are not counted.
 - A controller record covers its whole session, including anything the session did before the flight.
 - Tokens of other subagents a stage spawns are not counted.
-- `outputPerActiveSecond` is output over the time spent waiting on a model, which includes prefill and the network; it is not decode speed.
+- `outputPerActiveSecond` is output over the time waiting on a model, which includes prefill and the network; it is not decode speed.
 - In clean-room mode the summarizer's record and the controller's last stops are not in the chain: the summarizer seals it, so its attestation and the archive come before it stops, and an entry for its own usage would fall after the last signed checkpoint and outside the bundle. Its role stays in `totals.missing`.
 - `cost` is `null` for local runners and for any model the rate table does not list. A priced cost is an estimate at list prices: it ignores batch, fast-mode and partner pricing, Haiku 5.5's above-100K tier and subscription billing, and prices every cache write at the 1-hour TTL.
 - With `activate: "none"` a model load hides inside a stage's first request and inflates `activeMs`.
@@ -117,6 +119,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `plugin`, `flight` | the plugin's `package.json` version; `flight` in `docs/kukulu.json` |
 | `spec.title`, `spec.sha256` | the first heading of `docs/SPEC.md` and the SHA-256 of that file |
 | `harness[].name`, `harness[].version` | `state.harness`, else `[{ name: "unknown", version: null }]` |
+| `rates.asOf` | the date of the rate table that priced any cost in the file (`RATES_AS_OF` in `mcp/metrics.mjs`); always present |
 | `usage.source`, `usage.records`, `usage.superseded`, `usage.chainHead` | where the usage records were read from (`chain` or `usage.jsonl`), how many were summed after the rules below, how many role-agent records a later stop of the same agent replaced (the controller's earlier records are not counted in it), and the chain's head hash; `null` without usage input |
 | `usage.unread.unparsed` | the lines of `usage.jsonl` that are not JSON; `null` when the source is the chain |
 | `usage.unread.error` | the records in the error form (a transcript that could not be read) |
@@ -178,6 +181,8 @@ Reading a role's time: `activeSeconds` is the wait on the model, `toolSeconds` t
 - A role with no usage record prints `not recorded` in its usage rows (its model, runner and family keep their values), and has no difference.
 - A total that leaves a role out prints `<value> partial (<roles> not recorded)`, so two flights are never compared on totals that silently differ in coverage.
 - When the two spec hashes differ, or either is missing, the line `the two flights were built from different specs; the comparison below is not like for like` follows the two header lines.
+- Directly above the `Roles` section the comparison prints `cost: an estimate at API list prices from logged token usage (A: rates of <date>, B: rates of <date>)`, with `not recorded` for a file without `rates` and `; the two flights were priced with different rate tables` appended when both dates are present and differ.
+- After the header lines, a flight whose reviewer ran on the same model as its implementer gets `<A|B>: the reviewer ran on the same model as the implementer (<model>)`; nothing is printed when the models differ or either is unknown.
 - After the header lines (and the different-specs line), a flight with unread usage entries gets `<A|B>: <n> usage entries could not be read; its token and cost totals are a floor` (the sum of `usage.unread`'s counts), and a file with no `usage.unread` (written before 0.9.1) gets `<A|B>: usage entries that could not be read: not recorded`. A flight with none gets no line.
 
 `--trees <dir-a> <dir-b>` adds a sixth section, `Trees`, for the two flights' result trees. Each tree is walked in sorted order, skipping directories named `.git`, `node_modules` and `target`, and a file is read when its extension is one of the similarity languages (the same map as `kukulu_similarity` uses by default) and it holds no NUL byte. The section lists the number of files and lines per tree with the difference, then one row per similarity metric (`scorePair` with its own default parameters) to four decimals. With `--json` the object gains `trees: { a: { files, lines }, b: { files, lines }, similarity: { <metric>: <score> } }`.

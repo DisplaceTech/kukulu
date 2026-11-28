@@ -330,8 +330,8 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const json = (x) => JSON.stringify(x);
   eq(json(buildMetrics(fixture("v0-8-0.inputs.json"))), json(fixture("v0-8-0.expected.json")), "the recorded v0-8-0 flight builds to its exact metrics");
   const empty = buildMetrics({});
-  eq(Object.keys(empty).join(","), "v,plugin,flight,spec,harness,usage,mode,enforcement,outcome,wall,rounds,roles,totals,tasks,friction,tree", "an empty input builds an object with every top-level key and no throw");
-  eq(Object.keys(buildMetrics()).length, 16, "...also with no argument");
+  eq(Object.keys(empty).join(","), "v,plugin,flight,spec,harness,rates,usage,mode,enforcement,outcome,wall,rounds,roles,totals,tasks,friction,tree", "an empty input builds an object with every top-level key and no throw");
+  eq(Object.keys(buildMetrics()).length, 17, "...also with no argument");
   eq(json(empty.wall), '{"startedAt":null,"endedAt":null,"seconds":null,"stageSeconds":null,"activateSeconds":null,"idleSeconds":null}', "no timeline gives null wall fields");
 
   const at = (sec) => `2026-01-01T00:${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}.000Z`;
@@ -879,6 +879,26 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   ok(!/^B: .*(could not be read|not recorded)/m.test(out), "no line for a flight with none");
   const mixed = spawnSync(process.execPath, [SCRIPT, clean, old], { encoding: "utf8", cwd: ROOT }).stdout;
   ok(mixed.includes("B: usage entries that could not be read: not recorded\n") && !/^A: .*could not be read/m.test(mixed), "a 0.9.0 file prints usage entries that could not be read: not recorded");
+}
+
+{
+  const SCRIPT = path.join(ROOT, "scripts", "compare-flights.mjs");
+  const FIXDIR = path.join(ROOT, "test", "fixtures", "metrics");
+  const base = JSON.parse(fs.readFileSync(path.join(FIXDIR, "a.METRICS.json"), "utf8"));
+  const file = (patch) => writeFile(mkDir("kukulu-cmp-"), "METRICS.json", JSON.stringify({ ...base, ...patch }));
+  const compare = (x, y) => spawnSync(process.execPath, [SCRIPT, x, y], { encoding: "utf8", cwd: ROOT }).stdout;
+  const roles = (reviewer, implementer) => ({ roles: { ...base.roles, reviewer: { ...base.roles.reviewer, model: reviewer }, implementer: { ...base.roles.implementer, model: implementer } } });
+  eq(JSON.stringify(buildMetrics({}).rates), '{"asOf":"2026-11-03"}', "METRICS.json carries rates.asOf");
+  const dated = compare(file({ rates: { asOf: "2026-11-03" } }), file({ rates: { asOf: "2026-11-03" } }));
+  ok(dated.includes("cost: an estimate at API list prices from logged token usage (A: rates of 2026-11-03, B: rates of 2026-11-03)\n") && !dated.includes("different rate tables"), "the cost line names both rate dates");
+  const half = compare(file({ rates: { asOf: "2026-11-03" } }), file({}));
+  ok(half.includes("(A: rates of 2026-11-03, B: not recorded)\n") && !half.includes("different rate tables"), "...says not recorded for a file without rates");
+  const differ = compare(file({ rates: { asOf: "2026-11-03" } }), file({ rates: { asOf: "2027-01-15" } }));
+  ok(differ.includes("(A: rates of 2026-11-03, B: rates of 2027-01-15); the two flights were priced with different rate tables\n"), "...and says the tables differ when the dates differ");
+  const same = compare(file(roles("m-one", "m-one")), file(roles("m-two", "m-three")));
+  ok(same.includes("A: the reviewer ran on the same model as the implementer (m-one)\n") && !/^B: the reviewer ran/m.test(same), "the same-model line is printed for a flight whose reviewer is its implementer's model, and absent when they differ");
+  const unknown = compare(file({ roles: null }), file({ roles: { ...base.roles, reviewer: { ...base.roles.reviewer, model: null }, implementer: { ...base.roles.implementer, model: null } } }));
+  ok(!/the reviewer ran on the same model/.test(unknown), "...and absent when either is null");
 }
 
 finish();

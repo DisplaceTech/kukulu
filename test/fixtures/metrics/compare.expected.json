@@ -27,7 +27,15 @@
       "specSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
       "unread": "not recorded"
     },
-    "sameSpec": false
+    "sameSpec": false,
+    "rates": {
+      "a": "not recorded",
+      "b": "not recorded"
+    },
+    "sameModel": {
+      "a": null,
+      "b": "spark/qwen38-27b"
+    }
   },
   "sections": {
     "outcome": [

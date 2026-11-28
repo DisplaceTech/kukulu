@@ -31,6 +31,14 @@ function headerLine(tag, h) {
   return `${tag}: ${h.flight ?? "n/a"}  harness ${harness}  plugin ${h.plugin ?? "n/a"}  ${h.mode ?? "n/a"}  spec ${h.specSha256 ? h.specSha256.slice(0, 12) : "n/a"}`;
 }
 
+/** The line above the Roles section: a cost is an estimate, and each side says which rate table priced it. */
+function costLine(rates) {
+  const { a, b } = rates ?? { a: "not recorded", b: "not recorded" };
+  const date = (d) => (d === "not recorded" ? d : `rates of ${d}`);
+  const differ = a !== "not recorded" && b !== "not recorded" && a !== b;
+  return `cost: an estimate at API list prices from logged token usage (A: ${date(a)}, B: ${date(b)})${differ ? "; the two flights were priced with different rate tables" : ""}`;
+}
+
 function render(c) {
   const lines = [headerLine("A", c.header.a), headerLine("B", c.header.b)];
   if (!c.header.sameSpec) lines.push("the two flights were built from different specs; the comparison below is not like for like");
@@ -39,8 +47,12 @@ function render(c) {
     if (typeof h.unread === "number" && h.unread > 0) lines.push(`${tag}: ${h.unread} usage entries could not be read; its token and cost totals are a floor`);
     else if (h.unread === "not recorded") lines.push(`${tag}: usage entries that could not be read: not recorded`);
   }
+  for (const [tag, side] of [["A", "a"], ["B", "b"]]) {
+    if (c.header.sameModel?.[side] != null) lines.push(`${tag}: the reviewer ran on the same model as the implementer (${c.header.sameModel[side]})`);
+  }
   lines.push("");
   for (const [key, title] of Object.entries(TITLES)) {
+    if (key === "roles") lines.push(costLine(c.header.rates));
     lines.push(title);
     const rows = c.sections[key].map((r) => [r.label, cell(r.a), cell(r.b), diffCell(r.diff)]);
     const widths = [0, 1, 2].map((i) => Math.max(0, ...rows.map((r) => r[i].length)));

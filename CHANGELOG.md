@@ -26,10 +26,12 @@ All notable changes to this plugin. Format follows
 - The fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row is refused and halts the flight (U-03).
 - A stage offered three times in one round with nothing done halts the flight (U-04).
 - `usage.unread` counts the usage entries that could not be read, by reason, and the comparison says when totals are a floor (C-03).
+- The comparison says when a flight's reviewer ran on its implementer's model (C-07).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed
 
+- A cost is called an estimate and carries the date of its rate table, in `METRICS.json` (`rates.asOf`) and in the comparison (C-04).
 - The logger's active-time scan is linear in the transcript, and it excludes `.kukulu/metrics/` itself (R-06).
 - `kukulu_review_submit` refuses a submission that hides surviving mutants, and accepts `survivorsReviewed` (R-05).
 - A clean-room flight whose genesis was written by 0.9.0 fails gate check 3 on 0.9.1, because `scripts/cleanroom-log.mjs` and `mcp/cleanroom.mjs` change; finish or archive it before updating. General-mode flights are not affected.

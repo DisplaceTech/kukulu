@@ -3,6 +3,7 @@ B: flight-b  harness claude-code 2.0.1  plugin 0.9.0  clean-room  spec bbbbbbbbb
 the two flights were built from different specs; the comparison below is not like for like
 A: usage entries that could not be read: not recorded
 B: usage entries that could not be read: not recorded
+B: the reviewer ran on the same model as the implementer (spark/qwen38-27b)
 
 Outcome
   verdict          APPROVED  APPROVED  =
@@ -33,6 +34,7 @@ Rounds
   round 3 implementSeconds  40   n/a
   round 3 reviewSeconds     50   n/a
 
+cost: an estimate at API list prices from logged token usage (A: not recorded, B: not recorded)
 Roles
   planner model                      opus          opus                                      =
   planner runner                     anthropic     anthropic                                 =
