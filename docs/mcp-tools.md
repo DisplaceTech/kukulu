@@ -37,7 +37,7 @@ Everything the pipeline knows from disk. It is read-only and safe to call at any
 | `round` | Fix rounds already queued (0 = initial build) |
 | `reviewRound` | Always `round + 1`: the number the *next* review must stamp on `docs/REVIEW.md`'s `Round:` line |
 | `preexistingUntracked` | Paths that were already untracked before the current run started. Every dirty-tree check ignores them |
-| `policies`, `signing` | The run's resolved policies and signing outcome, from `kukulu_run_start`; see [operations.md](./operations.md#configuration) |
+| `policies`, `signing` | The run's resolved policies (defaults, global file, profile and project, as `kukulu_config_show` resolves them) and signing outcome, as the last `kukulu_run_start` recorded them; before any run starts they hold the defaults, so `kukulu_config_show`'s `policies` is the resolved set at any time. See [operations.md](./operations.md#configuration) |
 | `longestCommandTimeoutMs` | The longest timeout of any `verify`, `extraVerify`, `parallel.setup` or `mutation.targeted` command (`null` with none). Tool calls are handled one at a time, so a parallel stream's bookkeeping call can wait behind another stream's longest verify; the plugin's limit (`.mcp.json`'s `timeout`, 24 hours) must exceed this plus headroom. See [operations.md](./operations.md#long-tool-calls) |
 | `mcpTimeoutMs` | The plugin's MCP tool-call limit: the `timeout` of `.mcp.json`'s `kukulu` entry, `null` when it sets none. A command timeout at or above it is refused when the config loads |
 | `feedbackCount` | Number of entries in `.kukulu/feedback.jsonl` so far, so a human watching a transcript can see friction accumulate without opening the file |

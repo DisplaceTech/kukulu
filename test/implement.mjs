@@ -11,7 +11,7 @@ import {
   finish, ok, eq, like, isError, ROOT, ONE_RULE,
   mkDir, plannedRepo, withServer, readFile, writeFile, hasFile, subject, useLegacyLayout,
   commitTask, markTasks, setState, git, mkBareRemote, mkFailingGhBin, mkFakeGhBin,
-  headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner,
+  headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner, writeGlobalConfig,
 } from "./harness.mjs";
 
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -1001,6 +1001,34 @@ for (const [label, fixture, expectCreate] of [["an open", "pr-draft.json", false
       eq(r.pr, "https://github.invalid/pull/9", "...and reports its URL");
     }
   }, { env: { PATH: `${ghDir}:${process.env.PATH}` } });
+}
+
+// A profile's push and pr policies reach the state and are obeyed (P4-12, C-12).
+{
+  const repo = plannedRepo();
+  const origin = mkBareRemote();
+  git(repo, ["remote", "add", "origin", origin]);
+  const ghDir = mkFakeGhBin();
+  const cfgFile = writeGlobalConfig(mkDir("kukulu-profile-"), { profiles: { local: { policies: { push: false, pr: "none" } } } });
+  const env = { PATH: `${ghDir}:${process.env.PATH}`, KUKULU_CONFIG: cfgFile, KUKULU_PROFILE: "local" };
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    const st = JSON.parse(readFile(repo, ".kukulu/state.json"));
+    eq(st.policies.push + "|" + st.policies.pr, "false|none", "a profile's push and pr policies are in state.policies after kukulu_run_start");
+    const status = await call("kukulu_status");
+    eq(status.policies.push + "|" + status.policies.pr, "false|none", "kukulu_status reports them");
+    await call("kukulu_task_next");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n" });
+    await call("kukulu_task_done", { id: "P0-01", log: "x" });
+    await call("kukulu_task_block", { id: "P0-02", reason: "x / y / z" });
+    await call("kukulu_task_block", { id: "P0-03", reason: "x / y / z" });
+    await call("kukulu_task_next");
+    writeFile(repo, "docs/HANDOFF.md", "# handoff\n");
+    const r = await call("kukulu_run_finish");
+    eq(r.push, "skipped: policy", "kukulu_run_finish does not push under them");
+    eq(git(origin, ["branch", "--list"]), "", "...so the origin has no build branch");
+    ok(!hasFile(ghDir, "calls.log") || !/pr create/.test(readFile(ghDir, "calls.log")), "...and opens no pull request");
+  }, { env });
 }
 
 // ---------------------------------------------------------------- run_halt
