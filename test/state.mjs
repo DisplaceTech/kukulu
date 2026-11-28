@@ -1081,6 +1081,68 @@ for (const [label, patch] of [
   await withServer(nobase, async ({ call }) => { eq((await call("kukulu_status")).commits, null, "kukulu_status.commits is null without a merge base"); });
 }
 
+// ---------------------------------------------------------------- kukulu_plan_commit dryRun (P4-08)
+
+{
+  const rule = (extra = {}) => ({ id: "no-never-marker", description: "d", paths: ["docs/"], exclude: ["docs/kukulu.json"], pattern: "NEVER-WRITTEN-MARKER", shouldMatch: ["NEVER-WRITTEN-MARKER x"], shouldNotMatch: ["fine"], ...extra });
+  const planOf = (config, { tasks = DEFAULT_TASKS, progress = (t) => t } = {}) => {
+    const repo = specRepo();
+    writeFile(repo, "docs/PLAN.md", planDoc(tasks));
+    writeFile(repo, "docs/PROGRESS.md", progress(progressDoc(tasks)));
+    writeFile(repo, "docs/kukulu.json", typeof config === "string" ? config : JSON.stringify({ verify: ["true"], ...config }));
+    writeFile(repo, "CLAUDE.md", "# rules\n");
+    return repo;
+  };
+  const snapshot = (repo) => ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]) + "|" + git(repo, ["status", "--porcelain"]);
+  const dry = async (repo, args = { dryRun: true }) => { let r; await withServer(repo, async ({ call }) => { r = await call("kukulu_plan_commit", args); }); return r; };
+
+  {
+    const repo = planOf({ constraints: [rule()] });
+    const before = snapshot(repo);
+    const r = await dry(repo);
+    eq(r.dryRun + "|" + r.ok + "|" + r.problems.length + "|" + r.tasks + "|" + JSON.stringify(r.constraints), 'true|true|0|3|{"ok":true,"total":1,"failing":[]}', "a dry run of a clean plan returns ok");
+    eq(snapshot(repo), before, "...with every file byte-identical, HEAD unmoved and git status unchanged");
+    ok(!hasFile(repo, ".kukulu/state.json") && !hasFile(repo, ".kukulu/metrics/counters.json") && !hasFile(repo, ".kukulu/feedback.jsonl"), "a dry run writes no state, counter or feedback file");
+    const real = await dry(repo, {});
+    ok(Boolean(real.commit) && !("dryRun" in real), "a real call after a dry run commits as before");
+  }
+  {
+    const tasks = [{ id: "P0-01", title: "One", depends: ["P0-02"] }, { id: "P0-02", title: "Two" }];
+    const r = await dry(planOf({ constraints: [rule({ shouldMatch: ["no such line"] })] }, { tasks }));
+    const checks = r.problems.map((p) => p.check);
+    eq(checks.includes("depends") + "|" + r.problems.find((p) => p.check === "constraint")?.id + "|" + r.ok, "true|no-never-marker|false", "a structural problem and a failing fixture are returned together");
+    eq(JSON.stringify(r.constraints), '{"ok":false,"total":1,"failing":["no-never-marker"]}', "...with the failing rule in constraints");
+  }
+  {
+    const r = await dry(planOf({ constraints: [rule({ pattern: "Test build plan", shouldMatch: ["Test build plan"], shouldNotMatch: ["other"], paths: ["docs/"] })] }));
+    const hit = r.problems.find((p) => p.check === "constraint");
+    eq(hit?.message, "docs/PLAN.md:1: # Test build plan", "a scan hit is returned with file and line");
+  }
+  {
+    const waiting = (extra) => planOf({ constraints: [rule({ from: "P0-02", ...extra })] });
+    const quiet = await dry(waiting({ pattern: "Test build plan", shouldMatch: ["Test build plan"], shouldNotMatch: ["other"] }));
+    eq(quiet.constraints.failing.length + "|" + quiet.problems.filter((p) => p.check === "constraint").length, "0|0", "a from rule is inactive: not scanned, so a hit does not fail it");
+    const broken = await dry(waiting({ shouldMatch: ["no such line"] }));
+    eq(JSON.stringify(broken.constraints.failing), '["no-never-marker"]', "...but self-tested: a rule whose fixtures fail is failing");
+  }
+  {
+    const repo = splitPlanRepo();
+    const before = snapshot(repo);
+    const r = await dry(repo, { renumber: true, dryRun: true });
+    eq(JSON.stringify(r.renumbered) + "|" + (snapshot(repo) === before), '{"P1-02a":"P1-03","P1-03":"P1-04"}|true', "renumber with dryRun returns the map and renumbers nothing on disk");
+    const started = splitPlanRepo((t) => t.replace("- [ ] P1-01", "- [x] P1-01"));
+    const s = await dry(started, { renumber: true, dryRun: true });
+    ok(s.problems.some((p) => p.check === "renumber" && /only for a plan no run has touched/.test(p.message)) && s.ok === false, "renumber on a started run is a problem, not a refusal");
+  }
+  {
+    const r = await dry(planOf("{ not json"));
+    eq(r.problems.some((p) => p.check === "config") + "|" + r.constraints, "true|null", "a config that is not valid JSON gives a config problem and constraints null");
+  }
+  await withServer(planOf({ constraints: [rule()] }), async ({ call }) => {
+    isError(await call("kukulu_plan_commit", { dryRun: "yes" }), /^dryRun must be a boolean$/, "dryRun: \"yes\" is refused as not a boolean");
+  });
+}
+
 // ---------------------------------------------------------------- stage prompts name the skill file (P3-06)
 
 {

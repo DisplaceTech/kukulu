@@ -50,7 +50,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-05 A cost is called an estimate, and the comparison's header lines
 - [x] P4-06 Cache, tool-call and API-error rows
 - [x] P4-07 tree.commits counts the commit that carries the file
-- [ ] P4-08 kukulu_plan_commit dryRun
+- [~] P4-08 kukulu_plan_commit dryRun
 - [ ] P4-09 kukulu_mutate returns a constraint summary
 - [ ] P4-10 A merged or closed pull request is not this flight's
 - [ ] P4-11 A changelog without brackets

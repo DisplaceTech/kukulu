@@ -149,7 +149,7 @@ To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what 
 
 ## Long tool calls
 
-`kukulu_plan_commit` refuses a plan whose `docs/kukulu.json` has no constraint rules unless `## Decisions` in `docs/PLAN.md` has a line starting `No constraints:` with the reason none of the rules can be a line pattern (a plan already committed is never re-checked).
+`kukulu_plan_commit` refuses a plan whose `docs/kukulu.json` has no constraint rules unless `## Decisions` in `docs/PLAN.md` has a line starting `No constraints:` with the reason none of the rules can be a line pattern (a plan already committed is never re-checked). `kukulu_plan_commit({ dryRun: true })` self-tests every rule's fixtures and scans the working tree without committing, so a plan's rules are known to pass before the first `kukulu_verify`.
 
 A `kukulu_verify` or mutate call can run for much longer than a normal tool call. Claude Code aborts a stdio tool call that sends no response and no progress for its idle timeout, set by `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (default 1800000 ms, 30 minutes).
 

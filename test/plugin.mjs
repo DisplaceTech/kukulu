@@ -673,6 +673,7 @@ ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.js
 
 ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No constraints:`/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill states the no-constraints rule");
 
+ok(/kukulu_plan_commit\(\{ dryRun: true \}\)/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill calls the dry run before the commit");
 ok(/commit count \(`kukulu_status`'s `commits`, taken as it is/.test(read("skills/summarize/SKILL.md")), "the summarize skill takes the commit count from kukulu_status.commits");
 
 {

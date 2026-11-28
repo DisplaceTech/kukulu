@@ -3689,9 +3689,10 @@ function refuseProgressText(field, text, tool) {
  * before its commit (F-26 of the 2026-09-30 cleanflate feedback). Ignored
  * files never are. Line-based only; no multi-line patterns.
  */
-function checkConstraints(constraints, cwd = ROOT, ignore = []) {
+function checkConstraints(constraints, cwd = ROOT, ignore = [], progressOverride = undefined) {
   const skip = new Set(ignore);
-  const progress = exists(P.progress) ? parseProgress() : null;
+  // A dry run of the plan activates `from` from the candidate PROGRESS.md it was given; every other caller reads the file.
+  const progress = progressOverride !== undefined ? progressOverride : exists(P.progress) ? parseProgress() : null;
   const testLine = constraintTests;
   const results = constraints.map((c) => {
     const failure = constraintFixtureFailure(c);
@@ -6002,8 +6003,63 @@ function swapFlightNotes(claudeText, configText, swap) {
   return claudeText.slice(0, range[0]) + swap(claudeText.slice(range[0], range[1])) + claudeText.slice(range[1]);
 }
 
-function planCommit({ renumber } = {}) {
+/**
+ * What `kukulu_plan_commit({ dryRun: true })` answers (SPEC C-08): every problem a real call would list, plus the candidate
+ * constraints' fixture self-tests and a scan of the working tree, with `from` read from the candidate PROGRESS.md. It runs no
+ * `verify` command and writes nothing: no file, no commit, no state, no counter, no feedback entry.
+ */
+function planDryRun({ problems, planText, progressText, configRaw, configError, renumber, map }) {
+  const all = [...problems];
+  let pr = null;
+  try {
+    pr = progressText != null ? parseProgressText(progressText) : null;
+  } catch {
+    pr = null;
+  }
+  let constraints = null;
+  if (configRaw && typeof configRaw === "object" && !configError) {
+    let resolved = null;
+    try {
+      resolved = cfgFrom(configRaw, planText != null ? planIdsOf(planText) : null);
+    } catch {
+      resolved = null; // the config problem is already in the list
+    }
+    if (resolved) {
+      const checked = checkConstraints(resolved.constraints, ROOT, [], pr);
+      const failing = checked.results.filter((r) => !r.ok);
+      for (const r of failing) {
+        all.push({ check: "constraint", id: r.id, message: r.fixture ? r.fixture : `${r.hits[0].file}:${r.hits[0].line}: ${r.hits[0].text}` });
+      }
+      constraints = { ok: failing.length === 0, total: resolved.constraints.length, failing: failing.map((r) => r.id) };
+    }
+  }
+  const phases = new Map();
+  for (const t of pr?.tasks ?? []) {
+    const m = t.id.match(/^P(\d+)-/);
+    if (m) phases.set(Number(m[1]), (phases.get(Number(m[1])) || 0) + 1);
+  }
+  let waves = [];
+  try {
+    waves = pr ? computeWaves(pr, cfg()).map((w) => ({ index: w.index, streams: Object.keys(w.streams), valid: w.valid })) : [];
+  } catch {
+    waves = [];
+  }
+  return {
+    dryRun: true,
+    ok: all.length === 0,
+    problems: all,
+    constraints,
+    tasks: pr ? pr.tasks.length : 0,
+    phases: [...phases].map(([phase, tasks]) => ({ phase, tasks })),
+    waves,
+    ...(renumber === true ? { renumbered: map } : {}),
+  };
+}
+
+function planCommit({ renumber, dryRun } = {}) {
   if (renumber !== undefined && typeof renumber !== "boolean") throw new ToolError("renumber must be a boolean");
+  if (dryRun !== undefined && typeof dryRun !== "boolean") throw new ToolError("dryRun must be a boolean");
+  const extraProblems = [];
   const readOrNull = (p) => (exists(p) ? read(p) : null);
   let planText = readOrNull(P.plan);
   let progressText = readOrNull(P.progress);
@@ -6015,17 +6071,23 @@ function planCommit({ renumber } = {}) {
   if (renumber === true && planText != null && progressText != null) {
     const started = (progressText.match(/^Started:\s*(.*)$/m) || [])[1];
     const touched = /^- \[[^ ]\] /m.test(progressText);
-    if ((started && !started.startsWith("(")) || touched) {
-      throw new ToolError("renumber is only for a plan no run has touched: docs/PROGRESS.md shows a run has started (a Started: stamp, or a task that is not [ ]). Renumbering now would rewrite ids that commits and log entries already cite.");
+    const startedAlready = (started && !started.startsWith("(")) || touched;
+    if (startedAlready) {
+      const refusal = "renumber is only for a plan no run has touched: docs/PROGRESS.md shows a run has started (a Started: stamp, or a task that is not [ ]). Renumbering now would rewrite ids that commits and log entries already cite.";
+      // A dry run reports it as a problem; the real call refuses.
+      if (!dryRun) throw new ToolError(refusal);
+      extraProblems.push({ check: "renumber", message: refusal });
     }
-    map = renumberMap(planText);
-    // One pass over each text, never chained: P1-03 -> P1-04 must not then become P1-05.
-    const swap = (text) => text.replace(SPLIT_ID, (id) => map[id] || id);
-    planText = swap(planText);
-    progressText = swap(progressText);
-    if (configText != null) configText = configText.replace(/("from"\s*:\s*")([^"]+)(")/g, (_, a, id, b) => `${a}${map[id] || id}${b}`);
-    // CLAUDE.md cites ids too, but only the flight's own notes section is rewritten: earlier flights' sections are history.
-    claudeNew = claudeText != null ? swapFlightNotes(claudeText, configText, swap) : claudeText;
+    if (!startedAlready) {
+      map = renumberMap(planText);
+      // One pass over each text, never chained: P1-03 -> P1-04 must not then become P1-05.
+      const swap = (text) => text.replace(SPLIT_ID, (id) => map[id] || id);
+      planText = swap(planText);
+      progressText = swap(progressText);
+      if (configText != null) configText = configText.replace(/("from"\s*:\s*")([^"]+)(")/g, (_, a, id, b) => `${a}${map[id] || id}${b}`);
+      // CLAUDE.md cites ids too, but only the flight's own notes section is rewritten: earlier flights' sections are history.
+      claudeNew = claudeText != null ? swapFlightNotes(claudeText, configText, swap) : claudeText;
+    }
   }
   let configRaw = null;
   let configError = null;
@@ -6038,7 +6100,8 @@ function planCommit({ renumber } = {}) {
   }
   const inRepo = git(["rev-parse", "--is-inside-work-tree"], { allowFail: true }).ok;
   const branch = inRepo ? git(["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).out || null : null;
-  const problems = validatePlanTexts({ planText, progressText, configRaw, configError, claudeExists: exists(claudePath), branch });
+  const problems = [...extraProblems, ...validatePlanTexts({ planText, progressText, configRaw, configError, claudeExists: exists(claudePath), branch })];
+  if (dryRun === true) return planDryRun({ problems, planText, progressText, configRaw, configError, renumber, map });
   if (problems.length) {
     const head = `${problems.length} problem${problems.length === 1 ? "" : "s"} in the plan; fix every one, then call kukulu_plan_commit again. Nothing was committed.`;
     throw new ToolError(`${head}\n${problems.map((p, i) => `${i + 1}. [${p.check}] ${p.message}`).join("\n")}`, { problems });
@@ -6206,7 +6269,7 @@ const S = (props, required = []) => ({
 const TOOLS = [
   { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, commits (git's count since the merge base with the base branch), lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
   { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms, shape? } (with \"shape\", once per runner and served id, a second probe sends a request shaped like the harness's own and shape records whether it was accepted and the tool call delivered, and a runner that rejects it or drops the code halts the flight before the stage); a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. The same stage offered a third time in one round with docs/PROGRESS.md unchanged is not offered: the call halts the flight (the agent returned without finishing) before any runner is probed. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
-  { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" } }), fn: planCommit },
+  { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. With dryRun: true it commits nothing and writes nothing: it returns { dryRun, ok, problems, constraints, tasks, phases, waves } after the same checks plus the constraints' fixture self-tests and a scan of the working tree (no verify command is run). For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" }, dryRun: { type: "boolean", description: "check everything a real call checks, plus the constraints' fixtures and a scan of the working tree, and return { dryRun, ok, problems, constraints, tasks, phases, waves }; writes and commits nothing" } }), fn: planCommit },
   { name: "kukulu_run_start", description: "Begin (or resume) an implementation run: create/reuse the build branch, arm the implement guard lock, stamp Branch/Started in PROGRESS.md, commit. Idempotent. The result carries signingNote when commits are or will be unsigned and says whether kukulu_pr_finalize will wait for signatures. With stream, also create (or resume) that stream's git worktree for a parallel wave, run parallel.setup in it, and return its cwd: do all of that stream's work inside cwd.", inputSchema: S({ stream: { type: "string", description: "a stream of the current parallel wave, when kukulu_next handed you one" } }), fn: runStart },
   { name: "kukulu_task_next", description: "Select the next task (first [~], else first [ ]), auto-skip tasks whose dependencies are blocked, mark it [~], and return its PLAN.md text, its dependencies' log entries (dependencyLogs) and its own log entries (taskLog, null for a fresh task; an unblock or reopen reason is in it). Returns { done: true } when none remain.", inputSchema: S({ stream: { type: "string", description: "restrict to this stream's tasks (parallel waves only)" } }), fn: taskNext },
   { name: "kukulu_task_done", description: "Mark a task [x] and append its log entry stamped with HEAD's sha. Requires HEAD's commit subject to start with '<id>:' and a clean tree. Commits PROGRESS.md.", inputSchema: S({ stream: { type: "string", description: "the stream this task belongs to, when working in a parallel wave" }, id: { type: "string" }, log: { type: "string", description: "Log entry body, under 15 lines" } }, ["id", "log"]), fn: taskDone },

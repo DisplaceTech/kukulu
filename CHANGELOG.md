@@ -28,6 +28,7 @@ All notable changes to this plugin. Format follows
 - `usage.unread` counts the usage entries that could not be read, by reason, and the comparison says when totals are a floor (C-03).
 - The comparison says when a flight's reviewer ran on its implementer's model (C-07).
 - Cache-read, cache-write, tool-call and API-error rows in the comparison, and `totals.cacheRead` and `totals.cacheWrite` (C-05).
+- `kukulu_plan_commit({ dryRun: true })` checks a plan and its constraints, fixtures and scan included, without committing anything (C-08).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed
