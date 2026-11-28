@@ -25,7 +25,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-07 kukulu_review_submit refuses a submission that hides survivors
 - [x] P1-08 kukulu_next rewrites the archived metrics after the summarizer
 - [x] P1-09 Phase 1 end: push and record the manual check
-- [ ] P2-01 runner-probe.mjs --shape
+- [x] P2-01 runner-probe.mjs --shape
 - [ ] P2-02 activate: "shape"
 - [ ] P2-03 The shape check in kukulu_next
 - [ ] P2-04 A runner that rejects or drops the harness's request halts the flight
@@ -154,3 +154,7 @@ closeArchivedSpan() in next(): for a done on an archived, unchanged-spec flight 
 
 Push: pushed build/2026-11-28 to origin.
 Manual check: NOT VERIFIED (human): a general-mode flight that archives ends with a summarizer row in its archived METRICS.json and totals.missing empty.
+
+### P2-01 — 87d3ceb
+
+runner-probe.mjs gains --shape (SHAPE_MAX_TOKENS export with comment above, HARNESS_SHAPE export, code via randomBytes(4), output fields toolUse/delivered/stop/checkedAgainst/covers). Exactly-one-mode check now reads "give exactly one of --models, --warm <served id> and --shape <served id>". Fixtures test/fixtures/runners/{template-error-400.json,unknown-model-404.json,README.md}. Docs in routing.md avoid naming the readiness tool by identifier. Comment above the export avoids the number 512 (constraint). Real-runner IT step prints the # shape line.
