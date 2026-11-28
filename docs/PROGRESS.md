@@ -28,7 +28,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-01 runner-probe.mjs --shape
 - [x] P2-02 activate: "shape"
 - [x] P2-03 The shape check in kukulu_next
-- [~] P2-04 A runner that rejects or drops the harness's request halts the flight
+- [x] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [ ] P2-05 The agent file names the served id
 - [ ] P2-06 session: what the session will send
 - [ ] P2-07 A runner's effort level
@@ -166,3 +166,7 @@ validateRunners accepts activate none/warm/shape (refusal text "must be "none", 
 ### P2-03 — 6522ad4
 
 activateRunner: for activate shape, after a successful warm probe and unless an earlier activate record for this runner and served id has shape.ok and delivered !== false, runs --shape; an ok, not-undelivered reply returns shape {ok,toolUse,delivered,ms,checkedAgainst} plus a hidden shapeStop (stripped from the result like reason). activationRecord carries shape; recordTimeline writes a runner-shape feedback note for toolUse false; status.activateSeconds and wallOf add shape.ms. Chain start entry unchanged. mkFakeProbe gains shapeAnswers with its own counter. P2-04 hook point: in activateRunner the shape probe result `sh` is dropped when not ok or delivered === false; P2-04 turns those into halts. go-flight prints the shape line.
+
+### P2-04 — 78a7465
+
+activateRunner returns error + reason for a rejected shape (shape {ok:false, ms}) and for ok-but-delivered:false (shape {ok:true, toolUse:true, delivered:false, ms, checkedAgainst}), using the exact texts of SPEC A-03; both flow through the existing failed-activation path (timeline record, chore: stage end, activateFailures, resumable). operations.md Halts now says Eight things halt a flight and documents the two halts; mcp-tools and the TOOLS description updated. docs/local-runners.md's two named sections are P5-01's.
