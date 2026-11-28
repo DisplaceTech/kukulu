@@ -1047,6 +1047,29 @@ for (const [label, patch] of [
   });
 }
 
+// ---------------------------------------------------------------- stage prompts name the skill file (P3-06)
+
+{
+  const ROOT_ = ROOT;
+  const sentence = (skill) => new RegExp(`^Run the K\\u016bkulu [a-z]+ stage[^.]*\\. (?:This is [^.]*\\. )?Your instructions are the ${skill} skill, which is already in your context\\. If it is not, read the file (\\S+) with the Read tool; it is a file to read, not a command to run\\.`);
+  const check = (n, skill, label) => {
+    const m = sentence(skill).exec(n.prompt);
+    ok(m !== null && m[1] === path.join(ROOT_, "skills", skill, "SKILL.md") && fs.existsSync(m[1]), `the ${label} prompt names an existing SKILL.md under the plugin root`);
+    ok(/^Run the K\u016bkulu [a-z]+ stage[^.]*\. Your instructions are the /.test(n.prompt) || label === "implement", `...the sentence follows the ${label} prompt's first sentence`);
+    like(n.prompt, /it is a file to read, not a command to run/, `...and the ${label} prompt says it is a file to read, not a command to run`);
+  };
+  await withServer(specRepo(), async ({ call }) => { check(await call("kukulu_next"), "plan-build", "plan"); });
+  await withServer(plannedRepo(), async ({ call }) => { check(await call("kukulu_next"), "implement", "implement"); });
+  const rev = plannedRepo();
+  markTasks(rev, ALL_DONE);
+  setState(rev, { implemented: true });
+  await withServer(rev, async ({ call }) => { check(await call("kukulu_next"), "review-build", "review"); });
+  const sum = plannedRepo();
+  markTasks(sum, ALL_DONE);
+  setState(sum, { implemented: true, reviewed: true, verdict: "APPROVED" });
+  await withServer(sum, async ({ call }) => { check(await call("kukulu_next"), "summarize", "summarize"); });
+}
+
 // ---------------------------------------------------------------- a stage offered again with nothing done (P3-05)
 
 {
