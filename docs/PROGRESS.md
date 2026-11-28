@@ -48,7 +48,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-03 A zero-token model entry is not a request
 - [x] P4-04 usage.unread
 - [x] P4-05 A cost is called an estimate, and the comparison's header lines
-- [ ] P4-06 Cache, tool-call and API-error rows
+- [~] P4-06 Cache, tool-call and API-error rows
 - [ ] P4-07 tree.commits counts the commit that carries the file
 - [ ] P4-08 kukulu_plan_commit dryRun
 - [ ] P4-09 kukulu_mutate returns a constraint summary

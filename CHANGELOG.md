@@ -27,6 +27,7 @@ All notable changes to this plugin. Format follows
 - A stage offered three times in one round with nothing done halts the flight (U-04).
 - `usage.unread` counts the usage entries that could not be read, by reason, and the comparison says when totals are a floor (C-03).
 - The comparison says when a flight's reviewer ran on its implementer's model (C-07).
+- Cache-read, cache-write, tool-call and API-error rows in the comparison, and `totals.cacheRead` and `totals.cacheWrite` (C-05).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

@@ -203,6 +203,8 @@
  "totals": {
   "requests": null,
   "input": null,
+  "cacheRead": null,
+  "cacheWrite": null,
   "output": null,
   "cost": null,
   "missing": [

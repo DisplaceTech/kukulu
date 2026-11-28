@@ -41,6 +41,8 @@ Roles
   planner family                     claude        claude                                    =
   planner requests                   10            12                                        +2
   planner input                      1000          1100                                      +100
+  planner cache read                 0             0                                         0
+  planner cache write                0             0                                         0
   planner output                     200           250                                       +50
   planner activeSeconds              600           600                                       0
   planner outputPerActiveSecond      0.3           0.4                                       +0.1
@@ -48,13 +50,17 @@ Roles
   planner tool wait                  not recorded  not recorded
   planner longest tool wait          not recorded  not recorded
   planner other                      not recorded  not recorded
+  planner tool calls                 40            40                                        0
   planner toolErrors                 2             2                                         0
+  planner API errors                 0             0                                         0
   planner cost                       1.2           1.4                                       +0.2
   implementer model                  sonnet        spark/qwen38-27b                          differs
   implementer runner                 anthropic     spark                                     differs
   implementer family                 claude        qwen                                      differs
   implementer requests               120           300                                       +180
   implementer input                  90000         150000                                    +60000
+  implementer cache read             50000         100000                                    +50000
+  implementer cache write            0             0                                         0
   implementer output                 7000          12000                                     +5000
   implementer activeSeconds          600           1200                                      +600
   implementer outputPerActiveSecond  11.7          10                                        -1.7
@@ -62,13 +68,17 @@ Roles
   implementer tool wait              not recorded  not recorded
   implementer longest tool wait      not recorded  not recorded
   implementer other                  not recorded  not recorded
+  implementer tool calls             40            40                                        0
   implementer toolErrors             9             20                                        +11
+  implementer API errors             0             0                                         0
   implementer cost                   3.4           n/a
   reviewer model                     opus          spark/qwen38-27b                          differs
   reviewer runner                    anthropic     spark                                     differs
   reviewer family                    claude        qwen                                      differs
   reviewer requests                  30            40                                        +10
   reviewer input                     12000         20000                                     +8000
+  reviewer cache read                0             0                                         0
+  reviewer cache write               0             0                                         0
   reviewer output                    1500          2500                                      +1000
   reviewer activeSeconds             600           600                                       0
   reviewer outputPerActiveSecond     2.5           4.2                                       +1.7
@@ -76,13 +86,17 @@ Roles
   reviewer tool wait                 not recorded  not recorded
   reviewer longest tool wait         not recorded  not recorded
   reviewer other                     not recorded  not recorded
+  reviewer tool calls                40            40                                        0
   reviewer toolErrors                2             2                                         0
+  reviewer API errors                0             0                                         0
   reviewer cost                      2.1           n/a
   summarizer model                   sonnet        sonnet                                    =
   summarizer runner                  anthropic     anthropic                                 =
   summarizer family                  claude        claude                                    =
   summarizer requests                6             not recorded
   summarizer input                   900           not recorded
+  summarizer cache read              0             not recorded
+  summarizer cache write             0             not recorded
   summarizer output                  400           not recorded
   summarizer activeSeconds           600           not recorded
   summarizer outputPerActiveSecond   0.7           not recorded
@@ -90,13 +104,17 @@ Roles
   summarizer tool wait               not recorded  not recorded
   summarizer longest tool wait       not recorded  not recorded
   summarizer other                   not recorded  not recorded
+  summarizer tool calls              40            not recorded
   summarizer toolErrors              2             not recorded
+  summarizer API errors              0             not recorded
   summarizer cost                    0.2           not recorded
   controller model                   n/a           n/a
   controller runner                  n/a           n/a
   controller family                  n/a           n/a
   controller requests                40            55                                        +15
   controller input                   9000          11000                                     +2000
+  controller cache read              0             0                                         0
+  controller cache write             0             0                                         0
   controller output                  800           900                                       +100
   controller activeSeconds           600           600                                       0
   controller outputPerActiveSecond   1.3           1.5                                       +0.2
@@ -104,10 +122,14 @@ Roles
   controller tool wait               not recorded  not recorded
   controller longest tool wait       not recorded  not recorded
   controller other                   not recorded  not recorded
+  controller tool calls              40            40                                        0
   controller toolErrors              2             2                                         0
+  controller API errors              0             0                                         0
   controller cost                    0.026         0.031                                     +0.005
   totals requests                    206           407 partial (summarizer not recorded)
   totals input                       112900        182100 partial (summarizer not recorded)
+  totals cache read                  not recorded  not recorded
+  totals cache write                 not recorded  not recorded
   totals output                      9900          15650 partial (summarizer not recorded)
   totals cost                        6.926         n/a partial (summarizer not recorded)
 

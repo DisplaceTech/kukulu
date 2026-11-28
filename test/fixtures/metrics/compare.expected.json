@@ -214,6 +214,18 @@
         "diff": 100
       },
       {
+        "label": "planner cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "planner cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
         "label": "planner output",
         "a": 200,
         "b": 250,
@@ -256,9 +268,21 @@
         "diff": null
       },
       {
+        "label": "planner tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "planner toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "planner API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -296,6 +320,18 @@
         "a": 90000,
         "b": 150000,
         "diff": 60000
+      },
+      {
+        "label": "implementer cache read",
+        "a": 50000,
+        "b": 100000,
+        "diff": 50000
+      },
+      {
+        "label": "implementer cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
       },
       {
         "label": "implementer output",
@@ -340,10 +376,22 @@
         "diff": null
       },
       {
+        "label": "implementer tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "implementer toolErrors",
         "a": 9,
         "b": 20,
         "diff": 11
+      },
+      {
+        "label": "implementer API errors",
+        "a": 0,
+        "b": 0,
+        "diff": 0
       },
       {
         "label": "implementer cost",
@@ -380,6 +428,18 @@
         "a": 12000,
         "b": 20000,
         "diff": 8000
+      },
+      {
+        "label": "reviewer cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "reviewer cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
       },
       {
         "label": "reviewer output",
@@ -424,9 +484,21 @@
         "diff": null
       },
       {
+        "label": "reviewer tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "reviewer toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "reviewer API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -462,6 +534,18 @@
       {
         "label": "summarizer input",
         "a": 900,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer cache read",
+        "a": 0,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer cache write",
+        "a": 0,
         "b": "not recorded",
         "diff": null
       },
@@ -508,8 +592,20 @@
         "diff": null
       },
       {
+        "label": "summarizer tool calls",
+        "a": 40,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "summarizer toolErrors",
         "a": 2,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer API errors",
+        "a": 0,
         "b": "not recorded",
         "diff": null
       },
@@ -548,6 +644,18 @@
         "a": 9000,
         "b": 11000,
         "diff": 2000
+      },
+      {
+        "label": "controller cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "controller cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
       },
       {
         "label": "controller output",
@@ -592,9 +700,21 @@
         "diff": null
       },
       {
+        "label": "controller tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "controller toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "controller API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -623,6 +743,18 @@
             "summarizer"
           ]
         },
+        "diff": null
+      },
+      {
+        "label": "totals cache read",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "totals cache write",
+        "a": "not recorded",
+        "b": "not recorded",
         "diff": null
       },
       {

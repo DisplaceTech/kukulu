@@ -758,7 +758,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const both = compareMetrics(withFields, buildMetrics(old)).sections.roles.find((r) => r.label === "implementer tool wait");
   eq(json([both.a, both.b]), "[2100,null]", "a file that has the field as null shows n/a, not not recorded");
   const order = compareMetrics(withFields, withFields).sections.roles.map((r) => r.label).filter((l) => l.startsWith("planner ")).join(",");
-  eq(order, "planner model,planner runner,planner family,planner requests,planner input,planner output,planner activeSeconds,planner outputPerActiveSecond,planner stage seconds,planner tool wait,planner longest tool wait,planner other,planner toolErrors,planner cost", "the comparison puts the four rows after outputPerActiveSecond");
+  eq(order, "planner model,planner runner,planner family,planner requests,planner input,planner cache read,planner cache write,planner output,planner activeSeconds,planner outputPerActiveSecond,planner stage seconds,planner tool wait,planner longest tool wait,planner other,planner tool calls,planner toolErrors,planner API errors,planner cost", "the comparison puts the four rows after outputPerActiveSecond");
 }
 
 {
@@ -899,6 +899,28 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   ok(same.includes("A: the reviewer ran on the same model as the implementer (m-one)\n") && !/^B: the reviewer ran/m.test(same), "the same-model line is printed for a flight whose reviewer is its implementer's model, and absent when they differ");
   const unknown = compare(file({ roles: null }), file({ roles: { ...base.roles, reviewer: { ...base.roles.reviewer, model: null }, implementer: { ...base.roles.implementer, model: null } } }));
   ok(!/the reviewer ran on the same model/.test(unknown), "...and absent when either is null");
+}
+
+{
+  const mm = (requests, input, output, cacheRead = 0, cacheWrite = 0) => ({ requests, input, output, cacheRead, cacheWrite });
+  const rec = (role, models) => ({ v: 1, harness: "claude-code", session: `s-${role}`, agent: role === "controller" ? null : `kukulu-${role}`, role, stage: "implement", round: 0, models, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 2, toolErrors: 0, apiErrors: 1, cost: null });
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" }, reviewer: { model: "y", runner: "spark", locality: "local", family: "y" } };
+  const built = buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records: [rec("implementer", { x: mm(1, 10, 5, 100, 20) }), rec("reviewer", { y: mm(1, 4, 2, 50, 10) })] } });
+  eq(built.totals.cacheRead + "|" + built.totals.cacheWrite, "150|30", "totals carries cacheRead and cacheWrite summed over the recorded roles");
+  eq(buildMetrics({}).totals.cacheRead + "|" + buildMetrics({}).totals.cacheWrite, "null|null", "...null when no role has a record");
+  const labels = compareMetrics(built, built).sections.roles.map((r) => r.label);
+  const at = (l) => labels.indexOf(l);
+  ok(at("implementer input") + 1 === at("implementer cache read") && at("implementer cache read") + 1 === at("implementer cache write") && at("implementer cache write") + 1 === at("implementer output"), "the Roles section prints cache read and cache write after input");
+  ok(at("implementer tool calls") + 1 === at("implementer toolErrors") && at("implementer toolErrors") + 1 === at("implementer API errors") && at("implementer API errors") + 1 === at("implementer cost"), "...and tool calls and API errors beside toolErrors");
+  const totalsRows = compareMetrics(built, built).sections.roles.filter((r) => r.label.startsWith("totals "));
+  eq(totalsRows.map((r) => r.label).join(","), "totals requests,totals input,totals cache read,totals cache write,totals output,totals cost", "the totals rows print both cache totals");
+  const partial = compareMetrics(built, built).sections.roles.find((r) => r.label === "totals cache read");
+  eq(JSON.stringify(partial.a), '{"value":150,"partial":["planner","summarizer","controller"]}', "...partial when a role is missing");
+  const old = JSON.parse(JSON.stringify(built));
+  delete old.totals.cacheRead;
+  delete old.totals.cacheWrite;
+  const cells = compareMetrics(built, old).sections.roles.filter((r) => /^totals cache/.test(r.label)).map((r) => r.b);
+  eq(JSON.stringify(cells), '["not recorded","not recorded"]', "a 0.9.0 file's two cache totals cells read not recorded");
 }
 
 finish();

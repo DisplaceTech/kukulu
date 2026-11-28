@@ -261,7 +261,7 @@ function rolesAndTotals(usage, routing, spans = null) {
   const records = counted.records;
   const roles = {};
   const missing = [];
-  const sums = { requests: 0, input: 0, output: 0, cost: 0 };
+  const sums = { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0 };
   let costKnown = true;
   for (const role of USAGE_ROLES) {
     const route = role !== "controller" && isObj(routing) && isObj(routing[role]) ? routing[role] : {};
@@ -316,7 +316,7 @@ function rolesAndTotals(usage, routing, spans = null) {
       cost: costed ? Math.round(costs.reduce((t, c) => t + c.value, 0) * 1e6) / 1e6 : null,
       costSource: costed ? (sources.length === 1 ? sources[0] : "mixed") : null,
     };
-    for (const k of ["requests", "input", "output"]) sums[k] += tokens[k];
+    for (const k of ["requests", "input", "cacheRead", "cacheWrite", "output"]) sums[k] += tokens[k];
     if (roles[role].cost === null) costKnown = false;
     else sums.cost += roles[role].cost;
   }
@@ -325,7 +325,7 @@ function rolesAndTotals(usage, routing, spans = null) {
     count: records.length,
     superseded: counted.superseded,
     roles,
-    totals: { requests: any ? sums.requests : null, input: any ? sums.input : null, output: any ? sums.output : null, cost: any && costKnown ? Math.round(sums.cost * 1e6) / 1e6 : null, missing },
+    totals: { requests: any ? sums.requests : null, input: any ? sums.input : null, cacheRead: any ? sums.cacheRead : null, cacheWrite: any ? sums.cacheWrite : null, output: any ? sums.output : null, cost: any && costKnown ? Math.round(sums.cost * 1e6) / 1e6 : null, missing },
   };
 }
 
@@ -398,10 +398,10 @@ export function buildMetrics(inputs = {}) {
 const NOT_RECORDED = "not recorded";
 const STAGE_ORDER = ["plan", "implement", "review", "summarize"];
 const FACT_ROLES = ["model", "runner", "family"];
-const USAGE_ROWS = ["requests", "input", "output", "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolErrors", "cost"];
+const USAGE_ROWS = ["requests", "input", "cacheRead", "cacheWrite", "output", "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolCalls", "toolErrors", "apiErrors", "cost"];
 // Fields added after 0.9.0 are absent from an older file, which is not the same as null: it was never recorded.
-const ROW_LABELS = { stageSeconds: "stage seconds", toolSeconds: "tool wait", longestToolSeconds: "longest tool wait", otherSeconds: "other" };
-const ADDED_ROWS = new Set(Object.keys(ROW_LABELS));
+const ROW_LABELS = { cacheRead: "cache read", cacheWrite: "cache write", stageSeconds: "stage seconds", toolSeconds: "tool wait", longestToolSeconds: "longest tool wait", otherSeconds: "other", toolCalls: "tool calls", apiErrors: "API errors" };
+const ADDED_ROWS = new Set(["stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds"]);
 
 const orderedStages = (names) => [...STAGE_ORDER.filter((s) => names.includes(s)), ...names.filter((s) => !STAGE_ORDER.includes(s)).sort()];
 
@@ -460,13 +460,15 @@ export function compareMetrics(a, b) {
       roles.push(row(`${role} ${ROW_LABELS[k] ?? k}`, val(ea), val(eb)));
     }
   }
-  for (const k of ["requests", "input", "output", "cost"]) {
+  for (const k of ["requests", "input", "cacheRead", "cacheWrite", "output", "cost"]) {
     const val = (m) => {
       if (!isObj(m.totals)) return null;
+      // the cache totals are new in 0.9.1: a file without them never recorded them
+      if ((k === "cacheRead" || k === "cacheWrite") && !(k in m.totals)) return NOT_RECORDED;
       const missing = Array.isArray(m.totals.missing) ? m.totals.missing : [];
       return missing.length ? { value: m.totals[k] ?? null, partial: missing } : (m.totals[k] ?? null);
     };
-    roles.push(row(`totals ${k}`, val(A), val(B)));
+    roles.push(row(`totals ${ROW_LABELS[k] ?? k}`, val(A), val(B)));
   }
 
   const categories = keysOf(A.friction?.feedback, B.friction?.feedback).sort();
