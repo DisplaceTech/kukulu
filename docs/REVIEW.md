@@ -1,76 +1,58 @@
 # Review: Kūkulu 0.9.1 (build/2026-11-28)
 
-Round: 1
+Round: 2
 
 ## Verdict
 
-CHANGES REQUESTED
+APPROVED
 
-The branch is in good shape. All 46 constraints pass their fixture self-tests and scan clean. Lint and pre-commit pass, and 15 of the 16 suites passed in the full `npm test`. No task is blocked or skipped, and no file outside the SPEC's architecture table changed (`docs/SPEC.md`, `docs/plans/`, `docs/flights/`, `site/`, `docs/site/`, `agents/`, `hooks/`, the guard scripts, `mcp/relay.mjs` and `scripts/compare-bundles.mjs` are all untouched). `test/fixtures/bundles/v0-9-0` has exactly one commit (P0-01), and the version reads 0.9.1 in `package.json`, `.claude-plugin/plugin.json` and `mcp/server.mjs`.
+Round 1 queued three fix tasks (R1-01 to R1-03). All three are done, each in one commit that names its task and its tests, and each closes its finding:
 
-Three things block approval: one spec drift in C-03, and two groups of surviving mutants (category 3).
+- R1-01: `compareMetrics`'s `unreadSum` in `mcp/metrics.mjs` now sums only `unparsed`, `error` and `invalid`, as SPEC C-03 says. `docs/metrics.md` says the same. The CHANGELOG's C-03 line describes the floor line in general terms and is still accurate.
+- R1-02: `test/attest.mjs` has a chain with three pairs of stops. Each pair differs in only one of `session`, the agent spelling and `data.first`, plus a pair that shares all three. Both `rolesUsage` copies are fed this chain, with the sums worked out by hand (7 and 5). No source changed, as the task said.
+- R1-03: `test/review.mjs` refuses `survivorsReviewed: false` with the R-05 text and writes nothing. `test/cleanroom.mjs` checks the hold at twenty denials (no `and … more`) and at twenty-one (`and 1 more`).
+
+The round-1 fix commits touch only `mcp/metrics.mjs`, `docs/metrics.md`, three test files, `docs/PROGRESS.md`, `docs/HANDOFF.md` and `.kukulu/state.json`. Nothing under `docs/SPEC.md`, `docs/plans/`, `docs/flights/`, `site/`, `docs/site/`, `agents/` or `hooks/` changed, and no ignore, editor or CI file changed.
+
+`kukulu_verify` with no files is green on HEAD `7df3765`:
+
+- all 46 constraints pass their fixture self-tests and have no hits;
+- `npm run lint` and `pre-commit run --all-files` pass;
+- `npm test` passes all sixteen suites, 5,799 assertions in total.
 
 ## Findings
 
-### 1. Category 5 (spec drift), with a category 3 survivor: the comparison's floor line counts `unattributed` (C-03)
+None.
 
-- Where: `mcp/metrics.mjs`, `compareMetrics`. `unreadSum` is `Object.values(m.usage.unread).reduce(...)`, so it sums all four keys, `unattributed` included. `scripts/compare-flights.mjs`'s `render` prints `<A|B>: <n> usage entries could not be read; its token and cost totals are a floor` from that sum.
-- What is wrong: SPEC C-03 says the line is printed "for each flight whose `unparsed`, `error` and `invalid` sum is above 0". An `unattributed` chain entry belongs to an agent the metrics cannot place, not to a role whose totals it would have raised. So a flight whose only unread entries are unattributed prints a floor line it should not print, and a flight with both kinds prints a count that is too high.
-- Survivor in the same rule: `kukulu_mutate` on `scripts/compare-flights.mjs`, replacing `h.unread > 0` with `h.unread > 1`, survived the `metrics` suite. No test has a flight with exactly one unread entry, so "above 0" is untested.
-- What would break: a comparison of two clean-room flights says totals are a floor when they are not, and gets the count wrong when they are.
-- Minimal fix: sum only `unparsed`, `error` and `invalid` (a `null` counts as 0). `header.<side>.unread` keeps `not recorded` for a file with no `usage.unread`. Then re-check the compare fixtures by the rule.
-- Task: P4-04.
+## Mutation sampling (round 2)
 
-### 2. Category 3 (tests): `rolesUsage`'s last-stop key is untested in both copies (C-01, principle 21)
+I re-ran every round-1 survivor, plus three mutants of the R1-01 fix itself. Every run passed `confirmKill`: the failing test passed again on the unmutated tree. Each failure tail names the test the fix task added.
 
-- Where: `mcp/cleanroom.mjs` and `scripts/verify-attestation.mjs`, `rolesUsage(entries, rule)`, in the `"last-stop"` filter `later.session === e.session && later.role === e.role && (later.data.first ?? null) === (e.data.first ?? null)`.
-- Survivors, all run with the `attest` suite:
-  - `mcp/cleanroom.mjs`: dropping the `first` comparison survived (also under the `metrics` suite).
-  - `mcp/cleanroom.mjs`: dropping the `session` comparison survived.
-  - `mcp/cleanroom.mjs`: dropping the `role` (agent spelling) comparison survived.
-  - `scripts/verify-attestation.mjs`: dropping the `first` comparison survived.
-- Killed in the same sweep: making `"last-stop"` the default in `mcp/cleanroom.mjs`, and reading a manifest with no `usageRule` as `"last-stop"` in the verifier.
-- What is wrong: the chain that "both copies of rolesUsage agree under each rule" uses has no pair of stops that differ in just one of the three keys. So either copy can lose a key, or both can lose the same one, and nothing fails. SPEC C-01 defines the rule by those three keys: a record supersedes an earlier one with the same `session`, `agent` and `first`.
-- What would break: a bundle made by 0.9.1 could drop a real second session's or a second agent's requests from `roles.<role>.usage`, and the verifier would recount the same wrong sums.
-- Minimal fix: a fixture chain with three pairs of stops. Each pair shares two of the keys and differs in the third: a different `data.first`; a different `session`; `kukulu-implementer` against `kukulu:implementer`. Feed it to both copies under `"last-stop"` and assert that both records of every pair are counted, with the sums worked out from the fixture. No code change is expected. The test is shared, so one task covers both files.
-- Task: P4-01.
+| File | Mutant | Suite | Result | Caught by |
+|---|---|---|---|---|
+| `mcp/cleanroom.mjs` | last-stop key without `first` | attest | killed | "last-stop counts both stops of one agent whose first differs" |
+| `mcp/cleanroom.mjs` | last-stop key without `session` | attest | killed | "...both stops of two sessions with the same agent and first" |
+| `mcp/cleanroom.mjs` | last-stop key without `role` | attest | killed | "...both stops of kukulu-implementer and kukulu:implementer ..." |
+| `scripts/verify-attestation.mjs` | last-stop key without `first` | attest | killed | the same `first` case, and both copies agree |
+| `mcp/server.mjs` | `survivorsReviewed === undefined` | review | killed | "survivorsReviewed: false ... is refused with the text" |
+| `mcp/server.mjs` | hold cut at 21 | cleanroom | killed | "twenty-one denials list twenty seqs and 1 more" |
+| `scripts/compare-flights.mjs` | floor line at `> 1` | metrics | killed | "a flight with exactly one unread entry prints the floor line" |
+| `mcp/metrics.mjs` | `unattributed` added back to the sum | metrics | killed | "a flight whose only unread entries are unattributed prints no floor line" |
+| `mcp/metrics.mjs` | `invalid` dropped from the sum | metrics | killed | "a flight with exactly one unread entry prints the floor line" |
+| `mcp/metrics.mjs` | `unparsed` dropped from the sum | metrics | killed | "the floor line is printed for a flight with unread entries" |
 
-### 3. Category 3 (tests): two mechanics in `mcp/server.mjs` are untested (R-05, U-08)
+No mutant survived.
 
-- Survivor 1 (R-05): in `reviewSubmit`, replacing `survivorsReviewed !== true` with `survivorsReviewed === undefined` survived the `review` suite. SPEC R-05 refuses when `survivorsReviewed` "is not `true`", so an explicit `survivorsReviewed: false` must be refused like an absent one. No test passes `false`.
-- Survivor 2 (U-08): in `nextDecision`'s hold, replacing `open.length > 20` with `open.length > 21` survived the `cleanroom` suite. The only cut test uses 23 denials. SPEC U-08 says more than twenty entries are listed as the first twenty and `and <k> more`, so the boundary at 20 and 21 is untested.
-- Killed in the same sweep: the stage-offer limit (`>=` changed to `>`), `syncSettings` removing a rule it did not record, and `openPrFor` returning the URL of a merged pull request.
-- Minimal fix: tests only. In `test/review.mjs`, `survivorsReviewed: false` with survivors and no mutation task is refused with the R-05 text. In `test/cleanroom.mjs`, twenty denials list twenty seqs with no `and … more`, and twenty-one list twenty seqs and `and 1 more`.
-- Tasks: P1-07 and P3-09.
+## Pull request checks
 
-## Mutation sampling (round 1)
-
-| File | Mutant | Suite | Result |
-|---|---|---|---|
-| `mcp/metrics.mjs` | drop the zero-token skip (C-02) | metrics | killed |
-| `scripts/cleanroom-log.mjs` | tool-wait union replaced by the plain sum (R-03) | metrics | killed |
-| `mcp/cleanroom.mjs` | last-stop key without `first` | attest, metrics | survived |
-| `mcp/cleanroom.mjs` | last-stop key without `session` | attest | survived |
-| `mcp/cleanroom.mjs` | last-stop key without `role` | attest | survived |
-| `mcp/cleanroom.mjs` | default rule `last-stop` | attest | killed |
-| `scripts/verify-attestation.mjs` | no `usageRule` read as `last-stop` | attest | killed |
-| `scripts/verify-attestation.mjs` | last-stop key without `first` | attest | survived |
-| `mcp/server.mjs` | `survivorsReviewed === undefined` | review | survived |
-| `mcp/server.mjs` | hold cut at 21 | cleanroom | survived |
-| `mcp/server.mjs` | offer limit `>` in place of `>=` | state | killed |
-| `mcp/server.mjs` | `syncSettings` removes from the file's own list | routing | killed |
-| `mcp/server.mjs` | `openPrFor` without the `OPEN` check | implement | killed |
-| `scripts/sandbox.mjs` | `makeDecide` forgets a seen genesis | sandbox | killed |
-| `scripts/runner-probe.mjs` | `delivered` is true for any tool call | routing | killed |
-| `scripts/compare-flights.mjs` | floor line at `> 1` | metrics | survived |
-| `scripts/compare-flights.mjs` | the different-rate-tables clause always on | metrics | killed |
-| `scripts/compare-flights.mjs` | same-model line for a `null` | metrics | killed |
-| `scripts/compare-flights.mjs` | no `not recorded` unread line | metrics | killed |
+`kukulu_status` reports `prChecks` as `{ state: "pending", failing: [] }`. No check has failed. None had finished when I read them, so they are not a finding.
 
 ## Spec issues
 
-- I agree with each of the planner's spec issues in `docs/PLAN.md` (`## Spec issues`). One in particular should become SPEC wording: S-02 read literally would refuse the summarizer's own runner traffic after the archive moves the log. P0-07's "until this run has seen the genesis" is the reading that lets a sandboxed flight finish, and `test/sandbox.mjs` pins it.
-- C-10's refusal text tells the caller to "Call kukulu_run_finish to open a new draft". By the time `kukulu_pr_finalize` runs, `kukulu_run_finish` usually refuses (the flight is summarized and often archived). The text was copied verbatim, as the plan required. SPEC should say "push the branch under a new name" first, or name the step that works.
+These are carried from round 1, and I still agree with each:
+
+- I agree with the planner's spec issues in `docs/PLAN.md` (`## Spec issues`). One in particular should become SPEC wording: S-02 read literally would refuse the summarizer's own runner traffic after the archive moves the log. P0-07's "until this run has seen the genesis" is the reading that lets a sandboxed flight finish, and `test/sandbox.mjs` pins it.
+- C-10's refusal text tells the caller to "Call kukulu_run_finish to open a new draft". By the time `kukulu_pr_finalize` runs, `kukulu_run_finish` usually refuses, because the flight is summarized and often archived. The text was copied verbatim, as the plan required. SPEC should say "push the branch under a new name" first, or name the step that works.
 - Known-gap candidates: none. This is a general-mode repository with no `docs/cleanroom.json`, and no guard rule changed in this flight.
 
 ## Manual checks still owed
@@ -104,7 +86,7 @@ Phase 3:
 
 Phase 4:
 
-- `kukulu_metrics` on one of project-g's archived clean-room flights reports a `usage.unread` whose `error` and `invalid` add up to the entries the earlier pricing could not read. Finding 1 changes what the comparison's floor line counts, not `usage.unread` itself.
+- `kukulu_metrics` on one of project-g's archived clean-room flights reports a `usage.unread` whose `error` and `invalid` add up to the entries the earlier pricing could not read.
 
 Phase 5:
 
@@ -113,13 +95,13 @@ Phase 5:
 Owed from earlier releases:
 
 - 0.9.0's check 1 failed on 0.9.0 and is replaced by Phase 1's check.
-- 0.9.0's check 2 was met for a swap and not seen for the larger model inside a flight.
+- 0.9.0's check 2 was met for a swap (seven waits of 14.1 to 18.2 s that match the proxy's log) and not seen for the larger model inside a flight.
 - 0.9.0's checks 3 and 4 were met. Check 5 ran, with the one unexplained timeout of Phase 2.
 - 0.8.1's manual checks for its Phases 0 to 3 (`docs/flights/v0-8-1/HANDOFF.md`) are still owed, unchanged.
 
 ## Notes
 
-- The full `npm test` inside my `kukulu_verify` failed one `sandbox` assertion. The failure tail was cut, so the assertion's name is not known. `node test/sandbox.mjs` then passed 278/278 four times in a row on the same tree. This fits the timing assertions under load that HANDOFF and the P0-05 log describe; it is not a finding. Rerun the full suite on a quiet machine before merging.
-- This review ran on the installed 0.9.0 server, so R-05's mutant counters and the survivors refusal were not active. The sources above were set by the rule anyway. `.kukulu/state.json` stayed clean during the mutations for the same reason.
-- `unclassifiedDenials` in `mcp/server.mjs` is a third copy of the `verdicts.unclassified` rule, beside `summarizeEntries` and the verifier. The test that feeds the verifier the same chain keeps them equal. Reusing `summarizeEntries` would remove the copy.
-- In `closeArchivedSpan`, `metricsInputs({ committing: true })` adds one commit even when `gitCommitIfChanged` then finds nothing to commit. That cannot happen while the span's `end` record is new, so it is only an edge.
+- The round-1 log says that `kukulu_mutate` was not run during the fix round, and that the mutants were checked by reasoning or by hand. The re-runs above confirm all of them with the tool.
+- In round 1, one `sandbox` assertion failed under load. This round's full `npm test` passed all sixteen suites, `sandbox` (278/278) included. The timing assertions in `test/cleanroom.mjs` and `test/sandbox.mjs` can still flake on a busy machine, as HANDOFF says.
+- Carried from round 1 (advisory): `unclassifiedDenials` in `mcp/server.mjs` is a third copy of the `verdicts.unclassified` rule, beside `summarizeEntries` and the verifier. The test that feeds the verifier the same chain keeps them equal. Reusing `summarizeEntries` would remove the copy.
+- Carried from round 1 (advisory): in `closeArchivedSpan`, `metricsInputs({ committing: true })` adds one commit even when `gitCommitIfChanged` then finds nothing to commit. That cannot happen while the span's `end` record is new, so it is only an edge case.
