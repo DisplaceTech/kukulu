@@ -1340,6 +1340,14 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
       eq(st.activateSeconds.spark, 3, "activateSeconds sums ok records per runner (1500 ms twice is 3 s)");
     }, { env });
   }
+  for (const [activate, label] of [["shape", "a shape runner is warmed before its stage as a warm one is"], ["warm", "a warm runner behaves as on 0.9.0"]]) {
+    const { repo, probe, env } = await warm({ activate });
+    setState(repo, { timeline: [{ event: "start", stage: "plan", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(probe.calls().length + "|" + probe.calls()[0][2] + "|" + probe.calls()[0][3] + "|" + events(timelineOf(repo)) + "|" + (n.activation?.served ?? null), "1|--warm|qwen38-27b|start plan, end plan, activate, start implement|qwen38-27b", label);
+    }, { env });
+  }
   {
     const { repo, probe, env } = await warm({ tokenEnv: "SPARK_TOKEN" });
     await withServer(repo, async ({ call }) => {

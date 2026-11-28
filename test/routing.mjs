@@ -103,7 +103,8 @@ for (const [runners, re, label] of [
   const limit = JSON.parse(fs.readFileSync(path.join(ROOT, ".mcp.json"), "utf8")).mcpServers.kukulu.timeout;
   const A = (extra) => ({ a: { endpoint: "http://h:1", locality: "local", match: ["x/"], ...extra } });
   for (const [runners, re, label] of [
-    [A({ activate: "hot" }), /runners\.a\.activate must be "none" or "warm"/, "runners.<name>.activate 'hot' is refused"],
+    [A({ activate: "hot" }), /runners\.a\.activate must be "none", "warm" or "shape"$/, "activate \"hot\" is refused with the three legal values"],
+    [{ a: { match: ["x/"], activate: "shape" } }, /runners\.a\.activate is "shape" but the runner has no endpoint to send the request to; add endpoint, or set activate to "none"/, "activate shape without an endpoint is refused"],
     [A({ activateTimeoutMs: 999 }), /runners\.a\.activateTimeoutMs must be an integer of at least 1000/, "activateTimeoutMs 999 is refused"],
     [A({ activateTimeoutMs: 1000.5 }), /runners\.a\.activateTimeoutMs must be an integer of at least 1000/, "activateTimeoutMs 1000.5 is refused"],
     [A({ activateTimeoutMs: limit }), new RegExp(`runners\\.a\\.activateTimeoutMs \\(${limit} ms\\) is at or above the MCP timeout \\(${limit} ms from \\.mcp\\.json\\); the client would abort kukulu_next first\\. Lower it, or raise the timeout`), "activateTimeoutMs at the MCP timeout is refused"],
@@ -117,6 +118,19 @@ for (const [runners, re, label] of [
       isError(await call("kukulu_config_show"), re, label);
     });
   }
+  {
+    // the default timeout is itself checked against the limit for a shape runner, as for a warm one
+    const plugin = tempPlugin();
+    fs.writeFileSync(path.join(plugin, ".mcp.json"), JSON.stringify({ mcpServers: { kukulu: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs"], timeout: 1500000 } } }));
+    await withServer(plannedRepo(), async ({ call }) => {
+      isError(await call("kukulu_config_show"), /runners\.a\.activateTimeoutMs \(\d+ ms\) is at or above the MCP timeout \(1500000 ms from \.mcp\.json\)/, "activate shape with the default timeout at the MCP limit is refused");
+    }, { server: path.join(plugin, "mcp", "server.mjs"), env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: A({ activate: "shape" }) }) } });
+  }
+  await withRunners({ runners: { ...RUNNERS_OK, ...A({ activate: "shape" }) }, roles: { implementer: { model: "x/m" } } }, async ({ call }) => {
+    const cfg = await call("kukulu_config_show");
+    eq(cfg.roles.implementer.activate, "shape", "a shape runner shows activate shape in config_show");
+    like(cfg.table ?? JSON.stringify(cfg), /\| x\/m \| a \| m \| shape \|/, "...and in the routing table");
+  });
   await withRunners({ runners: A({ activateTimeoutMs: limit - 1 }) }, async ({ call }) => {
     ok(!(await call("kukulu_config_show")).error, "an activateTimeoutMs one below the MCP timeout is accepted");
   });

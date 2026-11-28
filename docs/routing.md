@@ -101,7 +101,7 @@ A runner is a place a model is served from. Runners live in the global file unde
 | `.locality` | `"local"` or `"remote"` | Whether the endpoint is the operator's own hardware |
 | `.match` | non-empty array of strings | Prefixes of a role's model string. Two runners sharing a prefix are refused |
 | `.identities` | object | Optional. Exact model string to `{ weights, image? }`, each `sha256:<64 hex>` |
-| `.activate` | `"none"` or `"warm"` | Optional, default `"none"`. `"warm"` makes `kukulu_next` ask the runner to load the model before a stage that needs it; the runner must have an `endpoint` |
+| `.activate` | `"none"`, `"warm"` or `"shape"` | Optional, default `"none"`. `"warm"` makes `kukulu_next` ask the runner to load the model before a stage that needs it; the runner must have an `endpoint`. `"shape"` does everything `"warm"` does and adds the shape check (the request shape of the harness itself, see `--shape` below) |
 | `.activateTimeoutMs` | integer | Optional, at least 1000, default 1800000 ms (30 minutes, ⚠️ ASSUMPTION). How long a warm-up may take; refused when it is at or above the plugin's MCP tool-call limit (24 hours, set in `.mcp.json`) |
 | `.servedAs` | object | Optional. Model string to the non-empty id the runner is asked for |
 | `.tokenEnv` | string | Optional. The name of an environment variable (`/^[A-Z][A-Z0-9_]*$/`) holding the runner's token; only the name is ever read from config |

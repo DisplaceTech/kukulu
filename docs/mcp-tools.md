@@ -617,6 +617,8 @@ The merged routing config, read-only, with the source of every value.
 
 **Returns:** `{ globalConfig, globalConfigPath, profile, profileSource, projectOverride, permissionMode, permissionModeSource, roles, runners, effortDropped, agentsGenerated, agentsStale, permissionRule, archive, policies, policySources, table }`. `policies` is the resolved policy block with every key, layered default < global file < active profile < project, and `policySources` says which layer won each key (`default`, `global`, `profile:<name>` or `project`); `archive` stays beside it. `roles[role]` has `runner`, `endpoint`, `locality`, `activate`, `served`, `activateTimeoutMs` and `source.runner` as in `kukulu_agents_sync`, and `runners` is the validated `runners` map of the global file (`{}` when absent). `archive` is the resolved `policies.archive` (default `true`).
 
+Each role's `activate` is `none`, `warm` or `shape` (a runner's `activate` of `"shape"` warms the model exactly as `"warm"` does), also in the `table`.
+
 `agentsGenerated` is the same field `kukulu_status` returns. `agentsStale` lists roles whose generated file exists but no longer matches what `kukulu_agents_sync` would write for the current config. `permissionRule` is `"present"` when either settings file already covers the MCP allow rule, else `"missing"`. This tool writes nothing, so both are reported, not fixed; only `kukulu_agents_sync` writes.
 
 **Refuses when:** the same conditions as `kukulu_agents_sync`, with the same messages.
