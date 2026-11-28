@@ -1056,6 +1056,31 @@ for (const [label, patch] of [
   });
 }
 
+// ---------------------------------------------------------------- commits in kukulu_status and tree.commits (P4-07)
+
+{
+  const repo = plannedRepo();
+  git(repo, ["checkout", "-q", "-b", "build/2020-01-01"]);
+  for (const n of ["one", "two"]) {
+    writeFile(repo, `${n}.txt`, "x\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", `add ${n}`]);
+  }
+  await withServer(repo, async ({ call }) => {
+    const count = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+    eq((await call("kukulu_status")).commits + "|" + count, "2|2", "kukulu_status.commits equals git rev-list --count since the merge base");
+    // after a halt: the committed file counts its own commit
+    await call("kukulu_next");
+    setState(repo, { halted: "stopped by hand" });
+    await call("kukulu_next");
+    const metrics = JSON.parse(readFile(repo, "docs/METRICS.json"));
+    const atHead = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+    eq(subject(repo) + "|" + metrics.tree.commits + "|" + atHead, `chore: stage end|${atHead}|${atHead}`, "after a halt the committed file's tree.commits equals git's count");
+  });
+  const nobase = plannedRepo({ config: { baseBranch: "no-such-branch" } });
+  await withServer(nobase, async ({ call }) => { eq((await call("kukulu_status")).commits, null, "kukulu_status.commits is null without a merge base"); });
+}
+
 // ---------------------------------------------------------------- stage prompts name the skill file (P3-06)
 
 {

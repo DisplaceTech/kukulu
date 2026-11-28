@@ -58,6 +58,7 @@ Everything the pipeline knows from disk. It is read-only and safe to call at any
 | `reviewVerdictInFile` | The verdict parsed out of `REVIEW.md`, if one exists |
 | `agentsGenerated` | Role names whose `.claude/agents/kukulu-<role>.md` currently exists |
 | `harness` | The harnesses that drove the flight, `[{ name, version }]` in first-seen order, from each client's MCP `initialize` request (`{ name: "unknown", version: null }` for a client that sent none); `[]` before the first state write that records one |
+| `commits` | `git rev-list --count <merge-base>..HEAD` against the base branch, or `null` outside a repository or without a merge base; the summary's merge line takes it as it is |
 | `counters` | The contents of `.kukulu/metrics/counters.json` (`verifyRuns`, `verifyFailures`, `guardReblocks`, `tasksReopened`, `activateFailures`, `mutantsRun`, `mutantsSurvived`), or `null` when nothing has been counted yet |
 | `agentsGeneratedThisSession` | Role names this MCP server process itself wrote. Diagnostic only, for understanding why `kukulu_next` reported `agentFallback` |
 
@@ -648,7 +649,7 @@ A role on a runner that has an `effort` key reports that level as its `effort` w
 
 The flight's metrics object, computed now from what is on disk. It writes nothing and makes no commit.
 
-Every cost in it is an estimate at API list prices from logged token usage, and `rates.asOf` carries the date of its rate table. `usage.unread` counts the usage entries that could not be read, by reason (`unparsed`, `error`, `invalid`, `unattributed`), so a total that is a floor can be told from one that is not. A role agent that stopped more than once is counted by its last stop in both modes (the same rule the attestation bundle's `usageRule` names), and `usage.superseded` says how many records a later stop replaced.
+`tree.commits` counts the commit that carries a committed `METRICS.json`; this read-only call, which commits nothing, reports the count as it is. Every cost in it is an estimate at API list prices from logged token usage, and `rates.asOf` carries the date of its rate table. `usage.unread` counts the usage entries that could not be read, by reason (`unparsed`, `error`, `invalid`, `unattributed`), so a total that is a floor can be told from one that is not. A role agent that stopped more than once is counted by its last stop in both modes (the same rule the attestation bundle's `usageRule` names), and `usage.superseded` says how many records a later stop replaced.
 
 **Arguments:** none.
 

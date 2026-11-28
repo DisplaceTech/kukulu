@@ -8,7 +8,7 @@ The build branch has been approved. Write the one document a human reads before 
 
 Compose the summary, under 200 lines, as one document in memory. Do not write it to disk yourself (see below):
 
-1. **Merge line**: branch, base → head, commit count, number of reviews (the length of `state.rounds`; review N is the one stamped `Round: N`), final verdict.
+1. **Merge line**: branch, base → head, commit count (`kukulu_status`'s `commits`, taken as it is, with nothing added to it), number of reviews (the length of `state.rounds`; review N is the one stamped `Round: N`), final verdict.
 2. **What was built**: one paragraph per phase, in plain language, with the task ID range.
 3. **Decisions that shaped it**: the Decisions list from PLAN.md plus every Interpretation choice from HANDOFF.md, deduplicated, each with its task ID. A reader should be able to disagree with any of them from this list alone.
 4. **Assumptions still in play**: every `⚠️ ASSUMPTION` config key, its final default, and whether it was tuned or is still a guess.

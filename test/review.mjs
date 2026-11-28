@@ -1688,6 +1688,18 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
     }, opts);
   }
 
+  // tree.commits counts the commit that carries the file (P4-07)
+  {
+    const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready" } });
+    const countAt = (rev) => Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", rev])}..${rev}`]));
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_pr_finalize", { breaking: false });
+      const [sha] = metricsCommits(repo);
+      eq(JSON.parse(readFile(repo, "docs/METRICS.json")).tree.commits, countAt(sha), "after kukulu_pr_finalize the committed file's tree.commits equals git's count at the metrics commit");
+      const live = await call("kukulu_metrics");
+      eq(live.tree.commits, countAt("HEAD"), "kukulu_metrics reports the count as it is");
+    }, opts);
+  }
   // policies.metrics false
   {
     const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready", metrics: false } });
@@ -1900,6 +1912,18 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
       eq(archivedState(repo).timeline.at(-1).at, archivedAt, "an archive made before this process started is closed at archived.at");
     }, opts);
   }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      await call("kukulu_pr_finalize", { breaking: false });
+      addSummarizer(repo);
+      await call("kukulu_next");
+      const countAt = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+      eq(JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json")).tree.commits, countAt, "after the rewrite that follows the summarizer it equals git's count at HEAD");
+    }, opts);
+  }
+
 }
 
 finish();

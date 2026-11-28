@@ -673,6 +673,8 @@ ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.js
 
 ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No constraints:`/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill states the no-constraints rule");
 
+ok(/commit count \(`kukulu_status`'s `commits`, taken as it is/.test(read("skills/summarize/SKILL.md")), "the summarize skill takes the commit count from kukulu_status.commits");
+
 {
   const stageSkills = ["implement", "plan-build", "review-build", "summarize"].map((n) => read(`skills/${n}/SKILL.md`)).join("\n");
   const toolsLines = ["planner", "implementer", "reviewer", "summarizer"].map((r) => read(`agents/${r}.md`).split("\n").find((l) => l.startsWith("tools:")) ?? "").join("\n");

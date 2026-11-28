@@ -158,7 +158,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `tasks.reopened` | the `tasksReopened` counter |
 | `friction.feedback.<category>` | the entries of `.kukulu/feedback.jsonl` counted by `category`, always with `restart` and `runner-drift` |
 | `friction.guardReblocks`, `friction.verifyRuns`, `friction.verifyFailures`, `friction.mutantsRun`, `friction.mutantsSurvived`, `friction.activateFailures`, `friction.stageReoffers`, `friction.repeatRefusals` | the counters of `.kukulu/metrics/counters.json`; `null` without the file |
-| `tree.commits` | the number of commits since the merge base |
+| `tree.commits` | the number of commits since the merge base; a committed `METRICS.json` counts the commit that carries it, so it equals what git shows once the file is committed (`kukulu_metrics`, which commits nothing, reports the count as it is) |
 | `tree.filesChanged`, `tree.insertions`, `tree.deletions` | the `git diff --shortstat` line against the merge base (an omitted part is 0); all four `tree` fields are `null` without a merge base |
 
 ## Reading the metrics
