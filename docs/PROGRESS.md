@@ -22,7 +22,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-04 toolMs and longestToolMs in the usage record
 - [x] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
 - [x] P1-06 Mutant counters
-- [ ] P1-07 kukulu_review_submit refuses a submission that hides survivors
+- [x] P1-07 kukulu_review_submit refuses a submission that hides survivors
 - [ ] P1-08 kukulu_next rewrites the archived metrics after the summarizer
 - [ ] P1-09 Phase 1 end: push and record the manual check
 - [ ] P2-01 runner-probe.mjs --shape
@@ -141,3 +141,7 @@ buildMetrics: roles gain stageSeconds, toolSeconds, longestToolSeconds, otherSec
 ### P1-06 — c846158
 
 COUNTER_START gains mutantsRun/mutantsSurvived; countMutant(survived) bumps both counters and saves state.review {round: state.round+1, counts} uncommitted, called just before kukulu_mutate returns (countersNote on failure). buildMetrics friction and compare friction rows (mutantsRun, mutantsSurvived after verifyFailures, not recorded when the key is absent). Fixtures updated and checked. Interpretation: review.mjs mutationRepo excludes .kukulu/state.json; state.mjs counters assertion lists the new counters. Full suite was green apart from state.mjs which is fixed; docs updated.
+
+### P1-07 — 21b5e59
+
+reviewSubmit takes survivorsReviewed (boolean check first), refuses a CHANGES REQUESTED submission with state.review.round === N, mutantsSurvived > 0, N <= review.mutationFixRounds, no mutation-source task and survivorsReviewed not true; text verbatim from the plan. state.review deleted in both verdict paths inside the existing commit. Schema, description, skill paragraph, docs and changelog updated. 11 new assertions.
