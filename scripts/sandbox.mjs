@@ -319,6 +319,8 @@ export function planFor({ policy, root, pluginRoot, runtimeDir, projectId, engin
     NODE_USE_ENV_PROXY: "1",
     DISABLE_TELEMETRY: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
+    // A headless stage would otherwise be stopped ten minutes after the controller's last turn; 0 means no cap (SPEC U-02).
+    CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: "0",
   };
   return {
     engine,

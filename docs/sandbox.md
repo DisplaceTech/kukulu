@@ -35,6 +35,8 @@ Nothing leaves the boundary before the genesis exists: until this `run` has seen
 
 A denied request gets `HTTP/1.1 403 Forbidden`, `Content-Type: text/plain`, `Connection: close` and the body `kukulu egress: <host:port> is not allowed by this flight's policy`. Every decision becomes an `egress` entry in the chain (see [cleanroom.md](./cleanroom.md#the-log)): a denial at once, an allowed connection when it closes, with `data.bytesUp`, `data.bytesDown` and `data.ms`.
 
+The container's fixed environment, besides the proxy variables above, holds `KUKULU_CONTROLLER_SOCKET`, `KUKULU_LOG_SOCKET`, `NODE_USE_ENV_PROXY=1`, `DISABLE_TELEMETRY=1`, `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` and `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0`. The last one lifts the harness's ceiling on a headless run: without it, a headless session stops a stage ten minutes after the controller's last turn, and `0` means no cap ([headless mode](https://code.claude.com/docs/en/headless), read 2026-11-27).
+
 ## Building the image
 
 The sandbox runs a prebuilt image that the owner builds once and pins by digest in the policy (`sandbox.image`, as `<name>@sha256:<digest>`). The template is `templates/sandbox/Containerfile`: a Node base, `git` and `ca-certificates`, Claude Code, and a `kukulu` user. Nothing of the plugin is copied in; the plugin is mounted read-only at run time.

@@ -1833,7 +1833,11 @@ function sessionInfo(r) {
   if (r.roles.reviewer.model === r.roles.implementer.model) {
     notes.push(`the reviewer and the implementer are both ${r.roles.reviewer.model}; general mode allows it, and a review by the implementer's own model has been seen to pass faults an independent check found`);
   }
-  return { baseUrl, aliases, model: process.env.ANTHROPIC_MODEL || null, notes };
+  const headlessCeiling = process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS || null;
+  if (headlessCeiling !== "0") {
+    notes.push("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is not 0 in this session. If it is headless (claude -p), the harness stops a stage ten minutes after the controller's last turn. It is now in .claude/settings.local.json for the next session; for this one, export it and start again");
+  }
+  return { baseUrl, aliases, model: process.env.ANTHROPIC_MODEL || null, headlessCeiling, notes };
 }
 
 function configShow() {
@@ -1896,10 +1900,10 @@ function syncSettings(r) {
   const local = readJsonLenient(P.settingsLocal);
   if (!local.ok) return null;
   const recordFile = path.join(path.dirname(P.settingsLocal), "kukulu-permissions.json");
-  let record = { allow: [], defaultMode: null };
+  let record = { allow: [], defaultMode: null, env: [] };
   try {
     const raw = JSON.parse(read(recordFile));
-    if (raw && typeof raw === "object") record = { allow: Array.isArray(raw.allow) ? raw.allow.filter((x) => typeof x === "string") : [], defaultMode: typeof raw.defaultMode === "string" ? raw.defaultMode : null };
+    if (raw && typeof raw === "object") record = { allow: Array.isArray(raw.allow) ? raw.allow.filter((x) => typeof x === "string") : [], defaultMode: typeof raw.defaultMode === "string" ? raw.defaultMode : null, env: Array.isArray(raw.env) ? raw.env.filter((x) => typeof x === "string") : [] };
   } catch {
     // no record, or one that cannot be read: nothing is recorded as ours
   }
@@ -1944,16 +1948,29 @@ function syncSettings(r) {
     recordedMode = null;
   }
 
+  // The harness stops a headless stage ten minutes after the controller's last turn unless this is 0 (SPEC U-02). An
+  // existing value is the operator's and is kept; nothing ever removes the key.
+  const CEILING = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+  const envBlock = data.env && typeof data.env === "object" && !Array.isArray(data.env) ? { ...data.env } : {};
+  let envResult = "present";
+  const recordedEnv = [...record.env];
+  if (!(CEILING in envBlock)) {
+    envBlock[CEILING] = "0";
+    envResult = "added";
+    if (!recordedEnv.includes(CEILING)) recordedEnv.push(CEILING);
+  } else if (envBlock[CEILING] !== "0") envResult = `kept: ${envBlock[CEILING]}`;
+
   const changedAllow = allowAdded.length > 0 || allowRemoved.length > 0;
-  if (changedAllow || defaultMode !== "unchanged") {
+  if (changedAllow || defaultMode !== "unchanged" || envResult === "added") {
     perms.allow = allow;
     data.permissions = perms;
+    if (envResult === "added") data.env = envBlock;
     write(P.settingsLocal, `${JSON.stringify(data, null, 2)}\n`);
   }
-  const next = { allow: recordedNow, defaultMode: recordedMode };
+  const next = { allow: recordedNow, defaultMode: recordedMode, env: recordedEnv };
   const text = `${JSON.stringify(next, null, 2)}\n`;
-  if (!exists(recordFile) ? recordedNow.length > 0 || recordedMode !== null : read(recordFile) !== text) write(recordFile, text);
-  return { allowAdded, allowRemoved, defaultMode, env: null };
+  if (!exists(recordFile) ? recordedNow.length > 0 || recordedMode !== null || recordedEnv.length > 0 : read(recordFile) !== text) write(recordFile, text);
+  return { allowAdded, allowRemoved, defaultMode, env: envResult };
 }
 
 function agentsSync() {
@@ -6228,7 +6245,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_agents_sync",
-    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), plus the plugin-root read rule, the configured permissions.allow rules and permissions.defaultMode (`settings` in the result: allowAdded, allowRemoved, defaultMode, env); it records what it wrote in .claude/kukulu-permissions.json and removes only that, without which a subagent's first kukulu_status call is denied under any permission mode.",
+    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), plus the plugin-root read rule, the configured permissions.allow rules and permissions.defaultMode (`settings` in the result: allowAdded, allowRemoved, defaultMode, env, which also puts CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 into the file's env when it holds no value for it); it records what it wrote in .claude/kukulu-permissions.json and removes only that, without which a subagent's first kukulu_status call is denied under any permission mode.",
     inputSchema: S({}),
     fn: agentsSync,
   },

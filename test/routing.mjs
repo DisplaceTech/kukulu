@@ -409,8 +409,8 @@ for (const [value, got, label] of [
     const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(npm test *)"] });
     const f = settingsOf(repo);
     eq(f.permissions.defaultMode + "|" + f.permissions.allow.includes("Bash(npm test *)"), "dontAsk|true", "the configured rules and mode are written");
-    eq(JSON.stringify(r.settings), JSON.stringify({ allowAdded: [READ, "Bash(npm test *)"], allowRemoved: [], defaultMode: "dontAsk", env: null }), "...and reported in settings");
-    eq(JSON.stringify(JSON.parse(readFile(repo, RECORD))), JSON.stringify({ allow: [READ, "Bash(npm test *)"], defaultMode: "dontAsk" }), "the record file lists what was added");
+    eq(JSON.stringify(r.settings), JSON.stringify({ allowAdded: [READ, "Bash(npm test *)"], allowRemoved: [], defaultMode: "dontAsk", env: "added" }), "...and reported in settings");
+    eq(JSON.stringify(JSON.parse(readFile(repo, RECORD))), JSON.stringify({ allow: [READ, "Bash(npm test *)"], defaultMode: "dontAsk", env: ["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] }), "the record file lists what was added");
     ok(readFile(repo, ".git/info/exclude").split("\n").includes(RECORD) && git(repo, ["status", "--porcelain"]) === "", "the record file is excluded from git");
     const dropped = await syncWith(repo, {});
     eq(JSON.stringify(dropped.settings.allowRemoved) + "|" + dropped.settings.defaultMode + "|" + settingsOf(repo).permissions.allow.includes("Bash(npm test *)") + "|" + ("defaultMode" in settingsOf(repo).permissions), '["Bash(npm test *)"]|removed|false|false', "a rule removed from the config is removed from the file and reported in allowRemoved, and a mode no longer configured is removed and reported removed");
@@ -455,8 +455,39 @@ for (const [value, got, label] of [
     writeFile(repo, SETTINGS, JSON.stringify({ theme: "dark", env: { KEEP: "1" }, permissions: { deny: ["Read(.env)"], allow: ["Bash(x *)"] } }));
     await syncWith(repo, { mode: "acceptEdits", allow: ["Bash(y *)"] });
     const f = settingsOf(repo);
-    eq(f.theme + "|" + JSON.stringify(f.env) + "|" + JSON.stringify(f.permissions.deny) + "|" + f.permissions.allow.slice(0, 1), 'dark|{"KEEP":"1"}|["Read(.env)"]|Bash(x *)', "every other key of the settings file survives a sync");
+    eq(f.theme + "|" + f.env.KEEP + "|" + JSON.stringify(f.permissions.deny) + "|" + f.permissions.allow.slice(0, 1), 'dark|1|["Read(.env)"]|Bash(x *)', "every other key of the settings file survives a sync");
   }
+}
+
+// ---------------------------------------------------------------- the headless ceiling (P3-03)
+
+{
+  const VAR = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+  const SETTINGS = ".claude/settings.local.json";
+  const RECORD = ".claude/kukulu-permissions.json";
+  const run = async (repo, env = {}, tool = "kukulu_agents_sync") => {
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call(tool); }, { env: { ANTHROPIC_BASE_URL: "", [VAR]: "", KUKULU_CONFIG: writeGlobalConfig(cfgDir(), {}), ...env } });
+    return out;
+  };
+  const repo = plannedRepo();
+  const first = await run(repo);
+  eq(first.settings.env + "|" + JSON.parse(readFile(repo, SETTINGS)).env[VAR], "added|0", "a sync adds the env key once and reports added");
+  eq((await run(repo)).settings.env, "present", "...then present");
+  eq(JSON.stringify(JSON.parse(readFile(repo, RECORD)).env), `["${VAR}"]`, "the record lists the env key");
+
+  const own = plannedRepo();
+  writeFile(own, SETTINGS, JSON.stringify({ env: { [VAR]: "600000", KEEP: "1" } }));
+  const kept = await run(own);
+  eq(kept.settings.env + "|" + JSON.parse(readFile(own, SETTINGS)).env[VAR] + "|" + JSON.parse(readFile(own, SETTINGS)).env.KEEP + "|" + JSON.stringify(JSON.parse(readFile(own, RECORD)).env), 'kept: 600000|600000|1|[]', "an operator's value is kept and reported kept: <value>, and is not recorded");
+
+  const unset = await run(plannedRepo(), {}, "kukulu_config_show");
+  const zero = await run(plannedRepo(), { [VAR]: "0" }, "kukulu_config_show");
+  const other = await run(plannedRepo(), { [VAR]: "600000" }, "kukulu_config_show");
+  eq(unset.session.headlessCeiling + "|" + zero.session.headlessCeiling + "|" + other.session.headlessCeiling, "null|0|600000", "session.headlessCeiling is the variable's value, or null");
+  const NOTE = /^CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is not 0 in this session\. If it is headless \(claude -p\), the harness stops a stage ten minutes after the controller's last turn\. It is now in \.claude\/settings\.local\.json for the next session; for this one, export it and start again$/;
+  ok(NOTE.test(unset.session.notes.at(-1)) && NOTE.test(other.session.notes.at(-1)), "the ceiling note is present, and last, when the variable is unset or not 0");
+  ok(!zero.session.notes.some((n) => /CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS/.test(n)), "...and absent when it is 0");
 }
 
 // ---------------------------------------------------------------- the MCP allow rule

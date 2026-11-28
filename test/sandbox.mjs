@@ -348,7 +348,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   const root = "/work/proj";
   const base = (extra = {}) => ({ policy: loadPolicy(policyText(extra.policy)), root, pluginRoot: "/opt/kukulu", runtimeDir: "/run/user/1000/kukulu/abc", projectId: "abc", engine: "docker", env: { HOME: "/home/dev" }, ...extra.plan });
 
-  const fixed = ["KUKULU_CONTROLLER_SOCKET=/run/kukulu/controller.sock", "KUKULU_LOG_SOCKET=/run/kukulu/log.sock", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128", "NODE_USE_ENV_PROXY=1", "DISABLE_TELEMETRY=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"];
+  const fixed = ["KUKULU_CONTROLLER_SOCKET=/run/kukulu/controller.sock", "KUKULU_LOG_SOCKET=/run/kukulu/log.sock", "HTTPS_PROXY=http://127.0.0.1:3128", "HTTP_PROXY=http://127.0.0.1:3128", "NODE_USE_ENV_PROXY=1", "DISABLE_TELEMETRY=1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1", "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"];
   const expected = (envs, { tty = false, extraRo = [], harness = [] } = {}) => [
     "run", "--rm", "--init", "--name", "kukulu-abc", "--network", "none", "--read-only", "--tmpfs", "/tmp", "--user", "kukulu", "-w", root, "-i", ...(tty ? ["-t"] : []),
     "-v", `${root}:${root}`,
@@ -373,6 +373,7 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     ok(at > 0 && withKey[at - 1] === "-e", "...and the list holds -e followed by the bare name");
     ok(!withKey.includes("CLAUDE_CODE_OAUTH_TOKEN"), "a variable that is not set is not named");
     ok(withKey.includes("KUKULU_LOG_SOCKET=/run/kukulu/log.sock"), "the fixed variables are still NAME=value");
+    ok(withKey.includes("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0"), "the container's arguments carry CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0");
   }
   eq(containerArgs(planFor(base())).filter((a) => a === "-t").length, 0, "containerArgs has no -t without a TTY");
   const tty = containerArgs(planFor(base({ plan: { tty: true, harnessArgs: ["--model", "x"] } })));
