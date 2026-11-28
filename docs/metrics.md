@@ -84,6 +84,9 @@ A role is priced only on the `anthropic` runner, so a local runner that serves a
 - In clean-room mode the summarizer's record and the controller's last stops are not in the chain: the summarizer seals it, so its attestation and the archive come before it stops, and an entry for its own usage would fall after the last signed checkpoint and outside the bundle. Its role stays in `totals.missing`.
 - `cost` is `null` for local runners and for any model the rate table does not list. A priced cost is an estimate at list prices: it ignores batch, fast-mode and partner pricing, Haiku 5.5's above-100K tier and subscription billing, and prices every cache write at the 1-hour TTL.
 - With `activate: "none"` a model load hides inside a stage's first request and inflates `activeMs`.
+- A session ended by the headless ceiling (the harness stops a headless stage ten minutes after the controller's last turn unless `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` is `0`; see [local-runners.md](./local-runners.md#headless-flights)) leaves no usage record for the stage it cut off, so that stage's role is in `totals.missing`.
+- A flight that neither ends nor halts has no `METRICS.json`, because the file is written when `kukulu_next` returns `done` or `halt` and by `kukulu_pr_finalize`. `kukulu_metrics` still answers for it, from what is on disk at the time of the call.
+- A short reply is not proof of a tool call, and a thinking model's reasoning tokens are counted as output: on 2026-11-27 a 32-token reply from one served model was all reasoning, with the warm probe still returning 200.
 
 ## Counters
 

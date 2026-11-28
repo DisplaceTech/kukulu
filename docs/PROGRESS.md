@@ -59,7 +59,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [x] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [x] P5-03 docs/sandbox.md
-- [ ] P5-04 docs/metrics.md and docs/cleanroom.md
+- [~] P5-04 docs/metrics.md and docs/cleanroom.md
 - [ ] P5-05 docs/operations.md and README.md
 - [ ] P5-06 The 0.9.0 corrections
 - [ ] P5-07 The external links

@@ -653,6 +653,16 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
   ok(!/today it describes the sockets|only describes the sockets/.test(sandbox) && !/\bpatented\b/i.test(sandbox), "...and no longer says it only describes the sockets");
 }
 {
+  const metrics = read("docs/metrics.md");
+  const fields = ["usage.superseded", "usage.unread", "rates", "totals.cacheRead", "totals.cacheWrite", "toolSeconds", "longestToolSeconds", "stageSeconds", "otherSeconds", "mutantsRun", "mutantsSurvived", "stageReoffers", "repeatRefusals"];
+  const missing = fields.filter((f) => !new RegExp("^\\|[^\\n]*`[^`\\n]*" + f.replace(/\./g, "\\.") + "[^`\\n]*`", "m").test(metrics));
+  eq(missing.join(","), "", "metrics.md names every new METRICS.json field in its table");
+  ok(!/\b(bill|bills|billed|spent|paid)\b/i.test(metrics) && !/\bpatented\b/i.test(metrics), "...without the words the cost constraint forbids");
+  const cleanroom = read("docs/cleanroom.md");
+  ok(/reading `!\(` as a pattern word and then as a subshell decides how the line is parsed, not the verdict/.test(cleanroom) && /every heredoc body line is checked for a write to a protected path in every case/.test(cleanroom), "cleanroom.md states the R6-03 ruling");
+  ok(cleanroom.includes("policies.holdUnclassified"), "cleanroom.md names policies.holdUnclassified");
+}
+{
   const swap = read("templates/runners/llama-swap.example.yaml");
   like(swap.split("\n")[1], /Checked against llama-swap v\d+/, "the llama-swap template names the release it was checked against");
   ok(/persistent: true/.test(swap) && /swap: true/.test(swap) && /swap: false/.test(swap), "...has a persistent group and a swapping group");
