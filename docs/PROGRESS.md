@@ -6,7 +6,7 @@ Started: 2026-11-28T02:44:08.730Z
 ## Tasks
 
 - [x] P0-01 The 0.9.0 bundle fixture and its compatibility test
-- [ ] P0-02 CHANGELOG [Unreleased] with the update notes
+- [x] P0-02 CHANGELOG [Unreleased] with the update notes
 - [ ] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
 - [ ] P0-04 sandbox.mjs run writes the genesis before the harness starts
 - [ ] P0-05 The entry script waits for the ready file
@@ -73,3 +73,7 @@ Started: 2026-11-28T02:44:08.730Z
 ### P0-01 — c0b7e53
 
 Bundle generated once by a throwaway script (outside repo) following summarizedFlight plus three SubagentStop hooks; fingerprint sha256:3293857f519f74927ad4839e0a4840728e828ee21931dd7acd432619fe9e66bc. Implementer usage requests 7 (2+5). Recorded verify JSON beside the dir. Tests added to test/attest.mjs (5 assertions); README entry added. pre-commit clean, fixture untouched by hooks. Never regenerate.
+
+### P0-02 — aadbf01
+
+Added ## [Unreleased] with Added/Changed/Fixed above 0.9.0; two Changed lines (gate check 3, agents_sync), placeholder Added line, Fixed fixture line. plugin suite and pre-commit pass.
