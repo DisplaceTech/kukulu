@@ -23,5 +23,19 @@
     "dir": "docs/flights/v0-9-0",
     "at": "2026-11-14T12:53:03.493Z"
   },
-  "breaking": false
+  "breaking": false,
+  "timeline": [
+    {
+      "event": "start",
+      "stage": "plan",
+      "round": 0,
+      "at": "2026-11-28T02:07:17.066Z"
+    }
+  ],
+  "harness": [
+    {
+      "name": "claude-code",
+      "version": "2.1.332"
+    }
+  ]
 }
