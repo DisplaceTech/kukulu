@@ -27,7 +27,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-09 Phase 1 end: push and record the manual check
 - [x] P2-01 runner-probe.mjs --shape
 - [x] P2-02 activate: "shape"
-- [~] P2-03 The shape check in kukulu_next
+- [x] P2-03 The shape check in kukulu_next
 - [ ] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [ ] P2-05 The agent file names the served id
 - [ ] P2-06 session: what the session will send
@@ -162,3 +162,7 @@ runner-probe.mjs gains --shape (SHAPE_MAX_TOKENS export with comment above, HARN
 ### P2-02 — 5185813
 
 validateRunners accepts activate none/warm/shape (refusal text "must be "none", "warm" or "shape""); endpoint and MCP-timeout checks apply to anything but none; the missing-endpoint message names the actual value. activateRunner treats shape as warm. Existing routing assertion for the refusal text updated. Docs: routing.md runner table, mcp-tools config_show, kukulu_next description. Tests added in routing and state.
+
+### P2-03 — 6522ad4
+
+activateRunner: for activate shape, after a successful warm probe and unless an earlier activate record for this runner and served id has shape.ok and delivered !== false, runs --shape; an ok, not-undelivered reply returns shape {ok,toolUse,delivered,ms,checkedAgainst} plus a hidden shapeStop (stripped from the result like reason). activationRecord carries shape; recordTimeline writes a runner-shape feedback note for toolUse false; status.activateSeconds and wallOf add shape.ms. Chain start entry unchanged. mkFakeProbe gains shapeAnswers with its own counter. P2-04 hook point: in activateRunner the shape probe result `sh` is dropped when not ok or delivered === false; P2-04 turns those into halts. go-flight prints the shape line.
