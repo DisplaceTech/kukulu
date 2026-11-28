@@ -14,7 +14,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-07 Nothing is appended before the genesis
 - [x] P0-08 Credentials reach the engine by name
 - [x] P0-09 stop --remove-home, and the integration step leaves no volume
-- [ ] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
+- [x] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
 - [ ] P0-11 Phase 0 end: push and record the manual checks
 - [ ] P1-01 Three notes on the logger
 - [ ] P1-02 A usage record's round is its stage's round
@@ -105,3 +105,7 @@ planFor gains credentials (CREDENTIAL_ENV filtered by set); containerArgs pushes
 ### P0-09 — 59e1c85
 
 stop accepts --remove-home (volume rm kukulu-<id>-home after stop; failure ignored; prints "sandbox stop: ok (home volume removed)"); USAGE updated; the integration step's finally runs stop --remove-home before rmi. 5 new assertions. Verified with the sandbox suite and pre-commit only (change is confined to sandbox.mjs; full verify runs at later tasks). Manual check NOT VERIFIED (human): real-docker integration step leaves no volume.
+
+### P0-10 — af736c4
+
+runShell passes env { ...process.env, KUKULU_PLUGIN_ROOT: PLUGIN_ROOT } to the supervisor and puts -e KUKULU_PLUGIN_ROOT=<quoted root> before -w on the exec line. Two exact exec-line expectations in test/sandbox.mjs updated. Docs: operations table row plus a sentence, sandbox.md what-runs-where, mcp-tools kukulu_verify. Phase 0 ends here; no phase-end push in this plan task. Manual check for Phase 0: NOT VERIFIED (human): one real sandboxed flight with docker (genesis as entry 1, ready file, credentials by name, stop --remove-home).
