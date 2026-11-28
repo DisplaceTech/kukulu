@@ -51,7 +51,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-06 Cache, tool-call and API-error rows
 - [x] P4-07 tree.commits counts the commit that carries the file
 - [x] P4-08 kukulu_plan_commit dryRun
-- [~] P4-09 kukulu_mutate returns a constraint summary
+- [x] P4-09 kukulu_mutate returns a constraint summary
 - [ ] P4-10 A merged or closed pull request is not this flight's
 - [ ] P4-11 A changelog without brackets
 - [ ] P4-12 A profile's policies in the state
@@ -268,3 +268,7 @@ metricsInputs({ committing }) adds one to git.commits; the three commit paths (n
 ### P4-08 — 496ee34
 
 planCommit takes dryRun (boolean-checked); the renumber-on-started refusal becomes a check:"renumber" problem in a dry run; planDryRun runs the candidate's cfgFrom, checkConstraints (new progressOverride param, so from reads the candidate PROGRESS.md) and returns {dryRun, ok, problems, constraints, tasks, phases, waves, renumbered?}. Writes nothing. Real path unchanged. plan-build skill, mcp-tools and TOOLS description, operations, changelog updated. Test helper note: rules scanning docs/ must exclude docs/kukulu.json, whose own text holds the pattern.
+
+### P4-09 — ec24995
+
+kukulu_mutate result constraints is { ok, total, failing } built from the full scan (kill decision unchanged); one assertion in review.mjs updated; review-build skill, mcp-tools Returns and TOOLS description, changelog Changed line.
