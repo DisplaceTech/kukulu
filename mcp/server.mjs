@@ -1215,6 +1215,9 @@ function mcpTimeoutMs() {
 
 /** The resolved config for parsed `docs/kukulu.json` content; `planIds` (or null to skip the check) are the tasks a `from` may name; `limit` is the plugin's MCP tool-call limit, or null. */
 function cfgFrom(c, planIds, limit = mcpTimeoutMs()) {
+  if (c.permissions !== undefined) {
+    throw new ToolError(`docs/kukulu.json has a 'permissions' key. Permissions are the operator's and are read only from the global config (${globalConfigPath()}); remove the key`);
+  }
   validatePolicies(c.policies);
   if (c.flight !== undefined && (typeof c.flight !== "string" || !FLIGHT_SLUG.test(c.flight))) {
     throw new ToolError(`docs/kukulu.json flight must be a slug matching ${FLIGHT_SLUG} (lowercase letters, digits and -, at most 40 characters)`);
@@ -1315,7 +1318,7 @@ const ROLE_KEYS = ["model", "effort"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const ANTHROPIC_ALIASES = ["fable", "opus", "sonnet", "haiku", "inherit"];
 const PERMISSION_MODES = ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan", "manual"];
-const GLOBAL_KEYS = ["roles", "profiles", "profile", "permissionMode", "runners", "policies"];
+const GLOBAL_KEYS = ["roles", "profiles", "profile", "permissionMode", "runners", "policies", "permissions"];
 
 const isAnthropicModel = (m) => ANTHROPIC_ALIASES.includes(m) || m.startsWith("claude-");
 
@@ -1399,6 +1402,7 @@ function validateRolesBlock(roles, where, { allowPolicies = false } = {}) {
   }
   for (const [role, block] of Object.entries(roles)) {
     if (allowPolicies && role === "policies") continue; // a profile's policies are validated by resolvePolicies
+    if (allowPolicies && role === "permissions") continue; // and its permissions by validatePermissions, from resolveRouting
     if (!ROLES.includes(role)) throw new ToolError(`${where} names an unknown role '${role}'`);
     if (typeof block !== "object" || block === null || Array.isArray(block)) {
       throw new ToolError(`${where}.${role} must be an object`);
@@ -1583,17 +1587,45 @@ function resolvePolicies(project = loadConfig() || {}) {
  * project override, per role, per key, tracking where each surviving value
  * came from. Never writes anything; throws on any malformed input.
  */
+const PERMISSION_WRITABLE_MODES = ["default", "acceptEdits", "dontAsk"];
+// A bare Bash rule allows every command: the flight's allow list names commands instead (SPEC U-01).
+const BROAD_BASH_RULES = ["Bash", "Bash(*)", "Bash(:*)", "Bash(**)"];
+
+/** Validate a `permissions` block of the global file or of one profile; `where` names it. Throws, never defaults a bad value away. */
+function validatePermissions(block, where) {
+  if (block === undefined) return;
+  if (typeof block !== "object" || block === null || Array.isArray(block)) throw new ToolError(`${where} must be an object`);
+  for (const k of Object.keys(block)) {
+    if (k !== "mode" && k !== "allow") throw new ToolError(`${where} has an unknown key '${k}'`);
+  }
+  if (block.mode !== undefined) {
+    if (block.mode === "auto" || block.mode === "bypassPermissions") {
+      throw new ToolError(`permissions.mode "${block.mode}" is not written: Claude Code does not apply it from a project's local settings. Start the session with --permission-mode ${block.mode} yourself, or choose default, acceptEdits or dontAsk`);
+    }
+    if (!PERMISSION_WRITABLE_MODES.includes(block.mode)) throw new ToolError(`${where}.mode must be one of ${PERMISSION_WRITABLE_MODES.join(", ")}`);
+  }
+  if (block.allow !== undefined) {
+    if (!Array.isArray(block.allow) || block.allow.some((r) => typeof r !== "string" || r === "" || /[\n\r]/.test(r))) {
+      throw new ToolError(`${where}.allow must be an array of non-empty strings with no newline`);
+    }
+    const i = block.allow.findIndex((r) => BROAD_BASH_RULES.includes(r));
+    if (i >= 0) throw new ToolError(`permissions.allow[${i}] ("${block.allow[i]}") allows every Bash command. Name the commands the flight needs, for example "Bash(npm test *)"`);
+  }
+}
+
 function resolveRouting() {
   const global = loadGlobalConfig();
   validateRolesBlock(global.data.roles, `global config ${global.path} roles`);
   validatePermissionMode(global.data.permissionMode, `global config ${global.path} permissionMode`);
   const runners = validateRunners(global.data.runners, `global config ${global.path} runners`);
+  validatePermissions(global.data.permissions, `global config ${global.path} permissions`);
   if (global.data.profiles !== undefined) {
     if (typeof global.data.profiles !== "object" || global.data.profiles === null || Array.isArray(global.data.profiles)) {
       throw new ToolError(`global config ${global.path} 'profiles' must be an object`);
     }
     for (const [name, block] of Object.entries(global.data.profiles)) {
       validateRolesBlock(block, `global config ${global.path} profiles.${name}`, { allowPolicies: true });
+      validatePermissions(block?.permissions, `global config ${global.path} profiles.${name}.permissions`);
     }
   }
   if (global.data.profile !== undefined && (typeof global.data.profile !== "string" || !global.data.profile)) {
@@ -1657,9 +1689,15 @@ function resolveRouting() {
   if (global.data.permissionMode !== undefined) { permissionMode = global.data.permissionMode; permissionModeSource = "global"; }
   if (project.permissionMode !== undefined) { permissionMode = project.permissionMode; permissionModeSource = "project"; }
 
+  // The profile's block replaces the global one key by key; allow lists are never merged entry by entry.
+  const profilePerms = profile !== null ? global.data.profiles?.[profile]?.permissions : undefined;
+  const pick = (key, fallback) => (profilePerms?.[key] !== undefined ? [profilePerms[key], `profile:${profile}`] : global.data.permissions?.[key] !== undefined ? [global.data.permissions[key], "global"] : [fallback, "default"]);
+  const [permMode, permModeSource] = pick("mode", null);
+  const [permAllow, permAllowSource] = pick("allow", []);
   return {
     globalPath: global.path,
     globalPresent: global.present,
+    permissions: { mode: permMode, allow: permAllow, source: { mode: permModeSource, allow: permAllowSource } },
     profile,
     profileSource,
     roles,
@@ -1827,6 +1865,7 @@ function configShow() {
     archive: cfg().policies.archive,
     policies: resolvePolicies().policies,
     policySources: resolvePolicies().sources,
+    permissions: r.permissions,
     session: sessionInfo(r),
     table: routingTable(r),
   };
@@ -6119,7 +6158,7 @@ const TOOLS = [
     inputSchema: S({}),
     fn: agentsSync,
   },
-  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Also `session`: the host of the session's ANTHROPIC_BASE_URL, its model aliases and notes on unmapped aliases, roles it cannot reach and a reviewer on the implementer's model (null behind the sandbox). Read-only.", inputSchema: S({}), fn: configShow },
+  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Also `permissions` (the global file's permission mode and allow list after the active profile's, with each one's source) and `session`: the host of the session's ANTHROPIC_BASE_URL, its model aliases and notes on unmapped aliases, roles it cannot reach and a reviewer on the implementer's model (null behind the sandbox). Read-only.", inputSchema: S({}), fn: configShow },
   { name: "kukulu_metrics", description: "The flight's metrics object (docs/metrics.md): outcome, wall time, rounds, per-role token use and model wait time, tasks, friction and the tree, computed now from what is on disk. Read-only: writes nothing and makes no commit.", inputSchema: S({}), fn: metricsTool },
 ];
 

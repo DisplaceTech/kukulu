@@ -347,6 +347,42 @@ for (const [value, got, label] of [
   }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: { ...A({ effort: "high" }), b: { endpoint: "http://h:2", locality: "local", match: ["y/"] } }, roles }) } });
 }
 
+// ---------------------------------------------------------------- permissions in the global file (P3-01)
+
+{
+  const refused = async (obj, re, label) => {
+    await withRunners(obj, async ({ call }) => {
+      isError(await call("kukulu_config_show"), re, label);
+    });
+  };
+  const gp = (cfgObj) => (p) => new RegExp(p);
+  await refused({ permissions: [] }, /^global config \S+ permissions must be an object$/, "permissions that is an array is refused");
+  await refused({ permissions: { moad: "x" } }, /^global config \S+ permissions has an unknown key 'moad'$/, "an unknown permissions key is refused");
+  await refused({ permissions: { allow: ["Read", ""] } }, /^global config \S+ permissions\.allow must be an array of non-empty strings with no newline$/, "permissions.allow with an empty string is refused");
+  await refused({ permissions: { allow: ["Read\nBash"] } }, /^global config \S+ permissions\.allow must be an array of non-empty strings with no newline$/, "...with a newline is refused");
+  await refused({ permissions: { allow: "Read" } }, /permissions\.allow must be an array of non-empty strings/, "...and a string instead of an array");
+  for (const mode of ["auto", "bypassPermissions"]) {
+    await refused({ permissions: { mode } }, new RegExp(`^permissions\\.mode "${mode}" is not written: Claude Code does not apply it from a project's local settings\\. Start the session with --permission-mode ${mode} yourself, or choose default, acceptEdits or dontAsk$`), `permissions.mode ${mode} is refused with the text`);
+  }
+  await refused({ permissions: { mode: "plan" } }, /^global config \S+ permissions\.mode must be one of default, acceptEdits, dontAsk$/, "permissions.mode plan is refused");
+  for (const [i, rule] of ["Bash", "Bash(*)", "Bash(:*)", "Bash(**)"].entries()) {
+    await refused({ permissions: { allow: ["Read", ...Array(0), rule] } }, new RegExp(`^permissions\\.allow\\[1\\] \\("${rule.replace(/[()*]/g, "\\$&")}"\\) allows every Bash command\\. Name the commands the flight needs, for example "Bash\\(npm test \\*\\)"$`), `${rule} is refused with the text`);
+  }
+  await refused({ profiles: { fast: { permissions: { mode: "plan" } } } }, /^global config \S+ profiles\.fast\.permissions\.mode must be one of default, acceptEdits, dontAsk$/, "a profile's bad permissions block names the profile");
+
+  await withRunners({ permissions: { mode: "dontAsk", allow: ["Bash(npm test *)"] } }, async ({ call }) => {
+    const p = (await call("kukulu_config_show")).permissions;
+    eq(JSON.stringify(p), '{"mode":"dontAsk","allow":["Bash(npm test *)"],"source":{"mode":"global","allow":"global"}}', "kukulu_config_show reports the global mode and allow list with source global");
+  });
+  await withRunners({ permissions: { mode: "dontAsk", allow: ["Bash(npm test *)"] }, profile: "fast", profiles: { fast: { permissions: { allow: ["Bash(make *)"] } } } }, async ({ call }) => {
+    const p = (await call("kukulu_config_show")).permissions;
+    eq(JSON.stringify(p), '{"mode":"dontAsk","allow":["Bash(make *)"],"source":{"mode":"global","allow":"profile:fast"}}', "a profile's permissions replace the global ones key by key");
+  });
+  await withRunners({}, async ({ call }) => {
+    eq(JSON.stringify((await call("kukulu_config_show")).permissions), '{"mode":null,"allow":[],"source":{"mode":"default","allow":"default"}}', "no permissions block resolves to mode null and an empty list");
+  });
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {

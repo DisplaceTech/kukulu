@@ -90,6 +90,8 @@ A project can still override any role for itself, in `docs/kukulu.json`:
 
 Only the keys you name change; everything else keeps coming from the profile or the defaults. Run `kukulu_config_show` in any Kūkulu-enabled session to see the resolved table and where each value came from.
 
+**Permissions.** The global file, and each profile beside its roles, may carry `permissions: { "mode": "dontAsk", "allow": ["Bash(npm test *)"] }`: the permission mode a flight asks Claude Code for, and the rules it may use without asking. `mode` is `default`, `acceptEdits` or `dontAsk` (`auto` and `bypassPermissions` are refused: Claude Code does not apply them from a project's local settings, so start the session with `--permission-mode` yourself), and `allow` is an array of rule strings, none of them a bare `Bash` rule. A profile's `permissions` replace the global ones key by key. The key is read only from the global file: `docs/kukulu.json` carrying it is refused, because the planner writes that file and an agent must not grant its own permissions. `kukulu_config_show` reports the resolved `permissions` with the source of each key. It is not the same as `permissionMode`, which sets the mode of the generated agent files.
+
 ## Runners
 
 A runner is a place a model is served from. Runners live in the global file under `runners`, because endpoints are facts about one person's machines. The template shows two:

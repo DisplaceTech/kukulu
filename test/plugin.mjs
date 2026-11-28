@@ -671,6 +671,12 @@ ok(constraintsTemplate.some((r) => r.from), "some constraints template rule carr
 ok(read("docs/operations.md").includes("templates/constraints.example.json"), "the constraints template is referenced from docs/operations.md");
 ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.json"), "...and from the plan-build skill that would actually use it");
 
+// The permissions keys live in the global file, not in cfg(), so the loop below never sees them.
+{
+  const opsDoc = read("docs/operations.md");
+  ok(opsDoc.includes("`permissions.mode`") && opsDoc.includes("`permissions.allow`") && opsDoc.includes("`profiles.<name>.permissions`"), "operations.md documents permissions.mode, permissions.allow and profiles.<name>.permissions");
+}
+
 // ---------------------------------------------------------------- config keys documented
 
 // Every key cfg() actually returns has a row in operations.md's config

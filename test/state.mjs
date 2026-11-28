@@ -994,6 +994,17 @@ for (const [label, patch] of [
   });
 }
 
+{
+  const repo = plannedRepo({ config: { permissions: { mode: "dontAsk" } } });
+  const global = path.join(repo, ".kukulu-test-no-global.json");
+  await withServer(repo, async ({ call, rpc }) => {
+    isError(await call("kukulu_status"), new RegExp(`^docs/kukulu\\.json has a 'permissions' key\\. Permissions are the operator's and are read only from the global config \\(${global.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\); remove the key$`), "permissions in docs/kukulu.json is refused with the global path");
+    const e = (await rpc("tools/call", { name: "kukulu_plan_commit", arguments: {} })).result;
+    const problems = (e.structuredContent?.problems ?? []).filter((p) => p.check === "config");
+    ok(problems.length === 1 && /has a 'permissions' key/.test(JSON.stringify(problems[0])), "kukulu_plan_commit lists it as a config problem");
+  });
+}
+
 // ---------------------------------------------------------------- pre-0.6.0 layout and recorded flights (RN-06)
 
 {
