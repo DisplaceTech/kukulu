@@ -67,7 +67,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-09 Phase 5 end: push and record the manual checks
 - [x] R1-01 The comparison's floor line counts unparsed, error and invalid only
 - [x] R1-02 rolesUsage's last-stop key is tested in both copies
-- [ ] R1-03 survivorsReviewed false and the hold's twenty-entry cut are tested
+- [x] R1-03 survivorsReviewed false and the hold's twenty-entry cut are tested
 
 ## Log
 
@@ -349,3 +349,7 @@ unreadSum in compareMetrics sums unparsed, error, invalid only. Tests added (3) 
 ### R1-02 — d691a4a
 
 Test-only. Added 5 assertions in test/attest.mjs usage-rule block with hand-built entries (sums 2+5=7 vs 5). Checked by hand-mutation: dropping each of session, role, first comparison in both copies (6 mutants) fails 2 assertions each; sources restored (git clean).
+
+### R1-03 — 747aebf
+
+Test-only. test/review.mjs: survivorsReviewed:false refused with TEXT, REVIEW/PLAN/PROGRESS and HEAD unchanged. test/cleanroom.mjs: 20 denials list 20 seqs, 21 list 20 and ' and 1 more'. Mutants reasoned killed (=== undefined would accept false; >21 would omit '1 more'); kukulu_mutate not run.
