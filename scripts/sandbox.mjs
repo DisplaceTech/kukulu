@@ -320,7 +320,6 @@ export function planFor({ policy, root, pluginRoot, runtimeDir, projectId, engin
     DISABLE_TELEMETRY: "1",
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
   };
-  for (const key of CREDENTIAL_ENV) if (env[key]) fixed[key] = env[key];
   return {
     engine,
     name: `kukulu-${projectId}`,
@@ -344,6 +343,7 @@ export function planFor({ policy, root, pluginRoot, runtimeDir, projectId, engin
     mounts: (policy.sandbox.mounts ?? []).map((m) => expandPath(m.path, root, home)),
     priorArt: (policy.control?.priorArt ?? []).map((p) => expandPath(p, root, home)),
     env: fixed,
+    credentials: CREDENTIAL_ENV.filter((name) => env[name]),
     tty,
     harnessArgs,
   };
@@ -357,6 +357,8 @@ export function containerArgs(plan) {
   for (const p of [...plan.readOnly, ...plan.mounts, ...plan.priorArt]) args.push("-v", `${p}:${p}:ro`);
   args.push("-v", `${plan.runtimeDir}:/run/kukulu:ro`, "-v", `${plan.home}:/home/kukulu`);
   for (const [k, v] of Object.entries(plan.env)) args.push("-e", `${k}=${v}`);
+  // A credential goes by name: the engine takes its value from its own environment, so the value is never on a command line.
+  for (const name of plan.credentials) args.push("-e", name);
   args.push(plan.image, path.join(plan.pluginRoot, "scripts", "sandbox-entry.mjs"), ...plan.harnessArgs);
   return args;
 }

@@ -18,6 +18,8 @@ Under `container+proxy` entry 1 of the chain is the genesis, and nothing is appe
 
 What an agent inside can do with them: call the same tools it would call without a sandbox, and have every tool call logged. What it cannot do: read the signing key, edit or truncate the log, change a clean-room hook (the policy, the hooks and `.kukulu/` are mounted read-only), or reach any host the proxy does not allow. A hook that cannot reach the log socket fails closed: the guard denies the call and the logger exits 1, both saying `the log socket is unreachable, so this call cannot be logged; restart the session with node scripts/sandbox.mjs run`.
 
+A credential in the launcher's environment (`ANTHROPIC_API_KEY`, `CLAUDE_CODE_OAUTH_TOKEN`, `ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`) reaches the container by name: the engine is started with `-e NAME` and takes the value from its own environment, so the value is in no process list and no argument of the launcher or the engine. The fixed, non-secret variables stay `-e NAME=value`. This does not hide the value from the engine itself: `docker inspect` still shows a container's environment to anyone allowed to use the engine.
+
 ## Egress
 
 The container starts with `--network none`, so the only way out is `proxy.sock`. Inside, `scripts/sandbox-entry.mjs` listens on `127.0.0.1:3128` and forwards each connection to that socket; the harness gets `HTTPS_PROXY` and `HTTP_PROXY` pointing at it. The proxy accepts `CONNECT host:port` and absolute-form `http://` requests and nothing else (anything else gets `400`). It never intercepts TLS: a tunnel is opaque to it, which is a non-goal to change.

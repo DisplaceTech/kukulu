@@ -364,7 +364,16 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   eq(plan.readOnly.length + "|" + plan.mounts.join() + "|" + plan.priorArt.join(), `8|${root}/tools/oracle|${root}/vendor/zlib`, "...and its read-only, mount and prior-art lists");
 
   const creds = planFor(base({ plan: { env: { HOME: "/home/dev", ANTHROPIC_AUTH_TOKEN: "t", ANTHROPIC_API_KEY: "k", UNRELATED: "x" } } }));
-  eq(containerArgs(creds).filter((a) => /^(ANTHROPIC|UNRELATED)/.test(a)).join(","), "ANTHROPIC_API_KEY=k,ANTHROPIC_AUTH_TOKEN=t", "containerArgs passes only the credential variables that are set, in order");
+  eq(containerArgs(creds).filter((a) => /^(ANTHROPIC|UNRELATED)/.test(a)).join(","), "ANTHROPIC_API_KEY,ANTHROPIC_AUTH_TOKEN", "containerArgs passes only the credential variables that are set, in order, by name");
+  {
+    const marker = "sk-marker-" + "9f3a1c".repeat(4);
+    const withKey = containerArgs(planFor(base({ plan: { env: { HOME: "/home/dev", ANTHROPIC_API_KEY: marker } } })));
+    ok(withKey.every((a) => !a.includes(marker)), "with a credential in the environment no element of the argument list contains its value");
+    const at = withKey.indexOf("ANTHROPIC_API_KEY");
+    ok(at > 0 && withKey[at - 1] === "-e", "...and the list holds -e followed by the bare name");
+    ok(!withKey.includes("CLAUDE_CODE_OAUTH_TOKEN"), "a variable that is not set is not named");
+    ok(withKey.includes("KUKULU_LOG_SOCKET=/run/kukulu/log.sock"), "the fixed variables are still NAME=value");
+  }
   eq(containerArgs(planFor(base())).filter((a) => a === "-t").length, 0, "containerArgs has no -t without a TTY");
   const tty = containerArgs(planFor(base({ plan: { tty: true, harnessArgs: ["--model", "x"] } })));
   eq(JSON.stringify(tty), JSON.stringify(expected(fixed, { tty: true, harness: ["--model", "x"] })), "containerArgs adds -t only for a TTY plan, and appends the harness arguments");
@@ -510,6 +519,11 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
   ok(!fs.existsSync(path.join(runtime, "run.json")), "...and so is run.json");
   eq((fs.statSync(runtime).mode & 0o777).toString(8), "700", "the runtime directory is mode 0700");
   ok(fs.existsSync(path.join(repo, ".kukulu")) && fs.existsSync(path.join(repo, ".claude")), "run creates .kukulu and .claude when absent");
+
+  const secret = "sk-run-marker-" + "7e5d2b".repeat(4);
+  const keyed = dockerWith();
+  await sandboxRun(repo, keyed, ["run"], { ANTHROPIC_API_KEY: secret });
+  ok(calls(keyed).includes(" -e ANTHROPIC_API_KEY ") && !calls(keyed).includes(secret), "the fake docker's calls.log names the credential and does not contain its value");
 
   const failing = dockerWith({ "run-exit": "3" });
   eq((await sandboxRun(repo, failing, ["run"])).code, 3, "run returns a non-zero container status");

@@ -21,6 +21,7 @@ All notable changes to this plugin. Format follows
 
 - A sandboxed flight started with `node scripts/sandbox.mjs run` has its genesis as entry 1 and passes its first gate (S-01, patent pending).
 - Under `container+proxy` the proxy and the log socket append nothing, and let nothing out, until the genesis exists (S-02, patent pending).
+- The sandbox passes credentials to the engine by name, so no value is on its command line (S-03).
 - A 0.9.0 attestation bundle is kept as a test fixture and verifies unchanged on 0.9.1.
 
 ## [0.9.0] — 2026-11-14
