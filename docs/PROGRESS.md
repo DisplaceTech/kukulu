@@ -57,7 +57,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-12 A profile's policies in the state
 - [x] P4-13 Phase 4 end: push and record the manual check
 - [x] P5-01 local-runners.md: layouts, variables, templates and the smoke test
-- [~] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
+- [x] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [ ] P5-03 docs/sandbox.md
 - [ ] P5-04 docs/metrics.md and docs/cleanroom.md
 - [ ] P5-05 docs/operations.md and README.md
@@ -292,3 +292,7 @@ Phase 4 tree verified green (kukulu_verify, 5763 assertions in 16 suites); branc
 ### P5-01 — 3c7715c
 
 local-runners.md gains the third layout (### under layouts), the alias variables with session.notes, a runner with no token, the context window (model-config fetched 2026-11-28 and quoted as read, not tried), the served-id/404 section, the two template sections with the exact halt titles, the Timeouts 900000 sentence and the rewritten smoke test (--shape, full claude -p command with --permission-mode acceptEdits, the two lines that show the runner was reached). routing.md served-id paragraph points there; its effort sentence already did. test/plugin.mjs heading list updated; link-host assertion added. Everything described exists in the tree (--shape, activate shape, session.notes, served id in agent files).
+
+### P5-02 — b75209d
+
+local-runners.md: controller rule with the 22-swap/998 s/112 s numbers, Timeouts load figures (66-80 s, 14-18 s, one machine, default unchanged), new sections Effort, Permission mode, Headless flights, Other things seen, What has been tried (four rows, no Ollama row, sentence beneath). llama-swap template header gains the controller note, release line kept. docs/spikes/P1-07.md addendum. Measurement: before 30 minute default; after 66-80 s and 14-18 s loads on one machine; default unchanged. Interpretation: headings Effort and Other things seen chosen; claims limited to what SPEC states.
