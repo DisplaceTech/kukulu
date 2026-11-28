@@ -52,7 +52,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-07 tree.commits counts the commit that carries the file
 - [x] P4-08 kukulu_plan_commit dryRun
 - [x] P4-09 kukulu_mutate returns a constraint summary
-- [~] P4-10 A merged or closed pull request is not this flight's
+- [x] P4-10 A merged or closed pull request is not this flight's
 - [ ] P4-11 A changelog without brackets
 - [ ] P4-12 A profile's policies in the state
 - [ ] P4-13 Phase 4 end: push and record the manual check
@@ -272,3 +272,7 @@ planCommit takes dryRun (boolean-checked); the renumber-on-started refusal becom
 ### P4-09 — ec24995
 
 kukulu_mutate result constraints is { ok, total, failing } built from the full scan (kill decision unchanged); one assertion in review.mjs updated; review-build skill, mcp-tools Returns and TOOLS description, changelog Changed line.
+
+### P4-10 — 2d25e2d
+
+openPrFor() runs gh pr view --json url,state and returns {url (open only), state}; run_finish reuses only an open PR, else gh pr create; pr_finalize (policies.pr draft, origin, gh present) refuses a MERGED/CLOSED PR with the exact text before any write or push. gh failure = no PR. mkFakeGhBin comment documents pr.json state; fixtures pr-merged/pr-closed. Docs, operations row, changelog Fixed line.
