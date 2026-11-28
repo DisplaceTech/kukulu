@@ -671,6 +671,12 @@ ok(constraintsTemplate.some((r) => r.from), "some constraints template rule carr
 ok(read("docs/operations.md").includes("templates/constraints.example.json"), "the constraints template is referenced from docs/operations.md");
 ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.json"), "...and from the plan-build skill that would actually use it");
 
+{
+  const impl = read("skills/implement/SKILL.md");
+  ok(impl.includes(".kukulu-scratch/commit-<ID>.txt") && impl.includes("git commit -F .kukulu-scratch/commit-<ID>.txt"), "the implement skill names .kukulu-scratch/commit-<ID>.txt");
+  ok(!impl.includes("/tmp") && !/scratch space/i.test(impl), "...and holds neither /tmp nor scratch space");
+}
+
 // The permissions keys live in the global file, not in cfg(), so the loop below never sees them.
 {
   const opsDoc = read("docs/operations.md");

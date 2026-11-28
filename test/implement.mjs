@@ -1403,6 +1403,29 @@ function rejectCommitsStarting(repo, prefix) {
   });
 }
 
+// ---------------------------------------------------------------- .kukulu-scratch/ for the commit message (P3-07)
+
+{
+  const rule = { id: "no-marker", description: "no marker", paths: ["."], pattern: "SCRATCH-MARKER", shouldMatch: ["SCRATCH-MARKER x"], shouldNotMatch: ["fine"] };
+  const repo = plannedRepo({ config: { constraints: [rule] } });
+  const lines = () => readFile(repo, ".git/info/exclude").split("\n").filter((l) => l === ".kukulu-scratch/").length;
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    eq(lines(), 1, "kukulu_run_start adds .kukulu-scratch/ to .git/info/exclude");
+    await call("kukulu_run_start");
+    eq(lines(), 1, "...once: a second call adds no second line");
+    await call("kukulu_task_next");
+    writeFile(repo, ".kukulu-scratch/commit-P0-01.txt", "SCRATCH-MARKER the message\n");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n", "marker.txt": "SCRATCH-MARKER control\n" });
+    const done = await call("kukulu_task_done", { id: "P0-01", log: "Added hello." });
+    ok(!done.error && done.counts.done === 1, "a file under .kukulu-scratch/ leaves kukulu_task_done's dirty-tree check clean");
+    const v = await call("kukulu_verify");
+    const hit = v.constraints.results.find((r) => r.id === "no-marker");
+    const files = hit.hits.map((h) => h.file);
+    ok(files.includes("marker.txt") && !files.some((f) => f.startsWith(".kukulu-scratch")), "...and is not listed by kukulu_verify's constraint scan (a tracked file with the marker is)");
+  });
+}
+
 // ---------------------------------------------------------------- PROGRESS.md constraints on task and halt text
 
 const todoRule = (extra = {}) => ({ id: "no-todo", description: "no TODO in the progress log", paths: ["docs/PROGRESS.md"], pattern: "\\bTODO\\b", shouldMatch: ["TODO fix"], shouldNotMatch: ["all done"], ...extra });

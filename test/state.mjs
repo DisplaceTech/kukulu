@@ -1047,6 +1047,15 @@ for (const [label, patch] of [
   });
 }
 
+{
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_next");
+    await call("kukulu_next");
+    eq(readFile(repo, ".git/info/exclude").split("\n").filter((l) => l === ".kukulu-scratch/").length, 1, "kukulu_next excludes .kukulu-scratch/ (once)");
+  });
+}
+
 // ---------------------------------------------------------------- stage prompts name the skill file (P3-06)
 
 {

@@ -39,7 +39,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-04 A repeated call is refused and halts the flight
 - [x] P3-05 A stage offered again with nothing done halts the flight
 - [x] P3-06 Stage prompts name the skill file
-- [ ] P3-07 .kukulu-scratch/ for the commit message
+- [~] P3-07 .kukulu-scratch/ for the commit message
 - [ ] P3-08 A plan with no constraint rules is refused
 - [ ] P3-09 policies.holdUnclassified and the hold before summarize
 - [ ] P3-10 Phase 3 end: push and record the manual checks

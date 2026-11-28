@@ -625,6 +625,8 @@ function ensureLineInFile(file, line) {
 function ensureMetricsExcluded() {
   if (!gitFacts().inRepo) return;
   ensureLineInFile(gitPath("info/exclude"), `${rel(P.metricsDir)}/`);
+  // The implementer's commit message lives here: inside the project, so a session that limits writes to it does not prompt (SPEC U-06).
+  ensureLineInFile(gitPath("info/exclude"), ".kukulu-scratch/");
 }
 
 /**
