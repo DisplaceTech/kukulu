@@ -55,7 +55,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-10 A merged or closed pull request is not this flight's
 - [x] P4-11 A changelog without brackets
 - [x] P4-12 A profile's policies in the state
-- [ ] P4-13 Phase 4 end: push and record the manual check
+- [x] P4-13 Phase 4 end: push and record the manual check
 - [ ] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [ ] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [ ] P5-03 docs/sandbox.md
@@ -284,3 +284,7 @@ changelogVerdict matches /^## \[?(v?\d+\.\d+|Unreleased)/i; unreadable changelog
 ### P4-12 — 535217b
 
 The new test passed on the unchanged tree, so only the test and docs/mcp-tools.md changed (kukulu_status policies row: as recorded by the last kukulu_run_start, defaults before any run; kukulu_config_show has the resolved set). No server change, no changelog line (C-12).
+
+### P4-13 — 4dfb90e
+
+Phase 4 tree verified green (kukulu_verify, 5763 assertions in 16 suites); branch pushed to origin. Manual check: NOT VERIFIED (human): kukulu_metrics on one of project-g's archived clean-room flights reports a usage.unread whose error and invalid add up to the entries the earlier pricing could not read.
