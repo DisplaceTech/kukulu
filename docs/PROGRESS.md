@@ -53,7 +53,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-08 kukulu_plan_commit dryRun
 - [x] P4-09 kukulu_mutate returns a constraint summary
 - [x] P4-10 A merged or closed pull request is not this flight's
-- [~] P4-11 A changelog without brackets
+- [x] P4-11 A changelog without brackets
 - [ ] P4-12 A profile's policies in the state
 - [ ] P4-13 Phase 4 end: push and record the manual check
 - [ ] P5-01 local-runners.md: layouts, variables, templates and the smoke test
@@ -276,3 +276,7 @@ kukulu_mutate result constraints is { ok, total, failing } built from the full s
 ### P4-10 — 2d25e2d
 
 openPrFor() runs gh pr view --json url,state and returns {url (open only), state}; run_finish reuses only an open PR, else gh pr create; pr_finalize (policies.pr draft, origin, gh present) refuses a MERGED/CLOSED PR with the exact text before any write or push. gh failure = no PR. mkFakeGhBin comment documents pr.json state; fixtures pr-merged/pr-closed. Docs, operations row, changelog Fixed line.
+
+### P4-11 — fa81317
+
+changelogVerdict matches /^## \[?(v?\d+\.\d+|Unreleased)/i; unreadable changelog plus no breaking refuses with the C-11 text, no changelog keeps the old text, a passed breaking is used (source caller). Summarize skill sentence, plugin test, mcp-tools, TOOLS description, changelog Fixed line.
