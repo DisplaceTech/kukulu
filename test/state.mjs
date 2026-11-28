@@ -1498,7 +1498,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   const repo = specRepo();
   await withServer(repo, async ({ call }) => {
     const p = (await call("kukulu_status")).policies;
-    eq(Object.keys(p).sort().join(",") + "|" + p.finalize, "archive,feedback,finalize,mergeMethod,metrics,pr,push,signing,syncBase|ready", "kukulu_status.policies before a run lists every policy default");
+    eq(Object.keys(p).sort().join(",") + "|" + p.finalize, "archive,feedback,finalize,holdUnclassified,mergeMethod,metrics,pr,push,signing,syncBase|ready", "kukulu_status.policies before a run lists every policy default");
   });
 }
 

@@ -867,7 +867,7 @@ function loadConfig() {
 
 const SIGNING_POLICIES = ["auto", "off", "required"];
 const PR_POLICIES = ["draft", "none"];
-const POLICY_KEYS = ["signing", "push", "pr", "feedback", "archive", "finalize", "mergeMethod", "syncBase", "metrics"];
+const POLICY_KEYS = ["signing", "push", "pr", "feedback", "archive", "finalize", "mergeMethod", "syncBase", "metrics", "holdUnclassified"];
 const FINALIZE_POLICIES = ["auto", "ready", "draft"];
 const MERGE_METHODS = ["merge", "squash", "rebase"];
 const FLIGHT_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -897,6 +897,7 @@ function validatePolicies(policies, where = "docs/kukulu.json", joiner = " ") {
   };
   oneOf("signing", SIGNING_POLICIES);
   bool("push");
+  bool("holdUnclassified");
   oneOf("pr", PR_POLICIES);
   bool("feedback");
   bool("archive");
@@ -1287,6 +1288,7 @@ function cfgFrom(c, planIds, limit = mcpTimeoutMs()) {
       mergeMethod: c.policies?.mergeMethod ?? "merge",
       syncBase: c.policies?.syncBase ?? true,
       metrics: c.policies?.metrics ?? true,
+      holdUnclassified: c.policies?.holdUnclassified ?? false,
     },
   };
   if (limit !== null) {
@@ -2782,6 +2784,21 @@ function genesisDue(s, st, c, forcedHalt = null) {
   return { due: false, reason: policyPresent ? null : `no clean-room policy at ${c.cleanroom.policy}; without one the flight runs in general mode and has no genesis` };
 }
 
+/**
+ * The seqs, ascending, of the `denied` entries that have no operator verdict: a `human` entry of kind verdict whose target
+ * starts `#<seq>:` and one of the three classes. It is the rule of `summarizeEntries` and of the verifier's
+ * `verdicts.unclassified`; an egress refusal is not a `denied` entry (SPEC U-08).
+ */
+function unclassifiedDenials(entries) {
+  const denied = entries.filter((e) => e.kind === "denied").map((e) => e.seq);
+  const classified = new Set();
+  for (const e of entries) {
+    const m = e.kind === "human" && e.data?.kind === "verdict" ? /^#(\d+): (prior-art attempt|false positive|offline test)\b/.exec(e.target ?? "") : null;
+    if (m) classified.add(Number(m[1]));
+  }
+  return denied.filter((seq) => !classified.has(seq)).sort((a, b) => a - b);
+}
+
 function nextDecision(forcedHalt = null) {
   const routing = resolveRouting();
   const s = status();
@@ -2922,7 +2939,18 @@ function nextDecision(forcedHalt = null) {
   if (st.verdict === "CHANGES REQUESTED") {
     return stage("halt", "review requested changes but no fix tasks are open; kukulu_review_submit should have queued them");
   }
-  if (st.verdict === "APPROVED" && !st.summarized) return stage("summarize", "review approved; summary not yet written");
+  if (st.verdict === "APPROVED" && !st.summarized) {
+    // An owner who wants a verdict on every denial holds the flight here; the next call decides again from the chain (SPEC U-08).
+    if (c.policies.holdUnclassified === true && st.cleanroom?.genesis) {
+      const open = unclassifiedDenials(readEntries(cleanroomLogPath()));
+      if (open.length) {
+        const shown = open.slice(0, 20).map((n) => `#${n}`).join(", ");
+        const more = open.length > 20 ? ` and ${open.length - 20} more` : "";
+        return stage("halt", `held before summarize: ${open.length} denied call(s) have no verdict (entries ${shown}${more}). Record each one, for example /kukulu:go-flight record verdict: #${open[0]}: false positive — <note>, then run /kukulu:go-flight again. Set policies.holdUnclassified to false to summarize without them`);
+      }
+    }
+    return stage("summarize", "review approved; summary not yet written");
+  }
   if (st.summarized) {
     const reviews = reviewCount(st);
     return stage("done", `flight complete after ${reviews} review${reviews === 1 ? "" : "s"} (${st.round} fix round${st.round === 1 ? "" : "s"}); branch ${s.branch} is ready for a human to merge`);

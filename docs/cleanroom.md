@@ -154,6 +154,10 @@ A failing gate appends its own entry first, so the refusal is in the chain, and 
 - `record intervention: <text>` for something done outside the pipeline, such as a file supplied, a fix made by hand or a tool installed;
 - `record verdict: #<seq>: prior-art attempt|false positive|offline test — <note>` for a classification of a denied entry, whose seq must be a denial in the log.
 
+With `policies.holdUnclassified: true` (default `false`), `kukulu_next` holds a clean-room flight before its summary until every denied call has such a verdict, and says which seqs are open; without it, an owner who wants a verdict on every denial has to watch the log. A denied call the owner never classifies is counted as `unclassified` in the attestation either way.
+
+Who can record a verdict: an entry's `role: "operator"` is the server's label for that tool call. Nothing in the chain ties it to the operator's own prompt entry, and what keeps a stage agent from making one is the agents' tool lists (none of them names `kukulu_cleanroom_record`) and the skills, not the chain.
+
 Every prompt typed into a session, and every `kukulu_flight_options`, `kukulu_run_resume` and re-signing `kukulu_pr_finalize`, is logged as a `human` entry too.
 
 ## Reading a bundle

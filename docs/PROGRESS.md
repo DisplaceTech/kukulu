@@ -41,7 +41,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-06 Stage prompts name the skill file
 - [x] P3-07 .kukulu-scratch/ for the commit message
 - [x] P3-08 A plan with no constraint rules is refused
-- [ ] P3-09 policies.holdUnclassified and the hold before summarize
+- [~] P3-09 policies.holdUnclassified and the hold before summarize
 - [ ] P3-10 Phase 3 end: push and record the manual checks
 - [ ] P4-01 rolesUsage takes a rule, and the manifest names it
 - [ ] P4-02 One supersede rule in the metrics, and usage.superseded

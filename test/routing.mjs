@@ -35,9 +35,14 @@ for (const [config, want, label] of [[{}, true, "config_show reports archive tru
   });
 }
 
+await withServer(plannedRepo({ config: { policies: { holdUnclassified: "yes" } } }), async ({ call }) => {
+  isError(await call("kukulu_status"), /policies\.holdUnclassified must be a boolean/, "policies.holdUnclassified: \"yes\" is refused");
+});
+
 await withServer(plannedRepo({ config: {} }), async ({ call }) => {
   const cs = await call("kukulu_config_show");
-  eq(cs.policies.finalize + "|" + Object.keys(cs.policies).length, "ready|9", "kukulu_config_show reports finalize ready with no policies block");
+  eq(cs.policies.finalize + "|" + Object.keys(cs.policies).length, "ready|10", "kukulu_config_show reports finalize ready with no policies block");
+  eq(cs.policies.holdUnclassified + "|" + cs.policySources.holdUnclassified, "false|default", "kukulu_config_show reports holdUnclassified false by default");
 });
 
 // ---------------------------------------------------------------- runners (A-01)

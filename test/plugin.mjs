@@ -674,6 +674,12 @@ ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.js
 ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No constraints:`/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill states the no-constraints rule");
 
 {
+  const stageSkills = ["implement", "plan-build", "review-build", "summarize"].map((n) => read(`skills/${n}/SKILL.md`)).join("\n");
+  const toolsLines = ["planner", "implementer", "reviewer", "summarizer"].map((r) => read(`agents/${r}.md`).split("\n").find((l) => l.startsWith("tools:")) ?? "").join("\n");
+  ok(!toolsLines.includes("kukulu_cleanroom_record") && !stageSkills.includes("kukulu_cleanroom_record"), "no agents/*.md tools: line and no stage skill names kukulu_cleanroom_record");
+}
+
+{
   const impl = read("skills/implement/SKILL.md");
   ok(impl.includes(".kukulu-scratch/commit-<ID>.txt") && impl.includes("git commit -F .kukulu-scratch/commit-<ID>.txt"), "the implement skill names .kukulu-scratch/commit-<ID>.txt");
   ok(!impl.includes("/tmp") && !/scratch space/i.test(impl), "...and holds neither /tmp nor scratch space");
@@ -705,6 +711,7 @@ ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No con
       ok(opsDoc.includes("`policies.mergeMethod`"), "operations.md documents policies.mergeMethod");
       ok(opsDoc.includes("`policies.syncBase`"), "operations.md documents policies.syncBase");
       ok(opsDoc.includes("`policies.metrics`"), "operations.md documents policies.metrics");
+      ok(opsDoc.includes("`policies.holdUnclassified`"), "operations.md documents policies.holdUnclassified");
       ok(opsDoc.includes("`profiles.<name>.policies`") && opsDoc.split("\n").some((l) => l.includes("global file") && l.includes("`policies`")), "operations.md documents the global and profile policies layers");
       continue;
     }

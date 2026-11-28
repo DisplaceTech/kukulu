@@ -18,7 +18,7 @@ import {
   tokenize, LANGUAGES, scorePair, position, verdictOf, LIMITS, BANDS,
   splitSegments, stripHeredocs, shellWords, commandWord, isPathLike, tokenPath, canonicalPaths,
   evaluate, sedInPlace, lockdownActive, NETWORK_COMMANDS, READ_FAMILY, WRITE_FAMILY, protectedPaths,
-  coverageGaps, KNOWN_LIMITS, knownLimitsFor,
+  coverageGaps, KNOWN_LIMITS, knownLimitsFor, summarizeEntries,
   normalizeModel, familyOf, MODEL_FAMILIES, controlPaths, LOG_SOCKET_TIMEOUT_MS,
   LOCKFILES, lockfileEcosystem, lockfilePackages, normalizePackageName, deniedPackage,
   generateKey, loadKey, keyFingerprint, CHECKPOINT_KEYS, signCheckpoint, verifyCheckpoint,
@@ -2312,6 +2312,73 @@ eq(LANGUAGES.join(","), "rust,c,cpp,go,python,javascript,typescript,java,php", "
     eq(Object.keys(start.data.activate).join(","), "runner,served,reported,ms", "the clean-room start entry's activate keys are runner, served, reported, ms and nothing else");
     ok(!JSON.stringify(logOf(repo)).includes(marker) && !readFile(repo, ".kukulu/state.json").includes(marker), "...and no token value reaches the chain or the state");
   }, { env });
+}
+
+// ---------------------------------------------------------------- policies.holdUnclassified (P3-09)
+
+{
+  const ALL = { "P0-01": "x", "P0-02": "x", "P0-03": "x" };
+  const approvedRepo = async (policies) => {
+    const repo = cleanroomRepo();
+    await live(repo, async ({ call }) => { await call("kukulu_next"); });
+    addPlan(repo, { config: { constraints: [{ id: "c", paths: ["src/"], pattern: "x", shouldMatch: ["x"], shouldNotMatch: ["y"] }], ...(policies ? { policies } : {}) } });
+    markTasks(repo, ALL);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED" });
+    return repo;
+  };
+  const deny = (repo, n) => { for (let i = 0; i < n; i++) appendEntry(LOG(repo), { kind: "denied", tool: "Read", target: `/x${i}`, decision: "denied", reason: "denied path" }); };
+  const seqsOf = (repo) => readEntries(LOG(repo)).filter((e) => e.kind === "denied").map((e) => e.seq);
+  const TEXT = (n, listed, first) => `held before summarize: ${n} denied call(s) have no verdict (entries ${listed}). Record each one, for example /kukulu:go-flight record verdict: #${first}: false positive — <note>, then run /kukulu:go-flight again. Set policies.holdUnclassified to false to summarize without them`;
+
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 1);
+    const [seq] = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.reason, `halt|${TEXT(1, `#${seq}`, seq)}`, "one denial with no verdict holds the flight before summarize, with the text");
+      eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, null, "the hold is not stored in state.halted");
+      ok(!(await call("kukulu_cleanroom_record", { text: `#${seq}: false positive — a registry path in a comment`, kind: "verdict" })).error, "(setup) the verdict is recorded");
+      eq((await call("kukulu_next")).stage, "summarize", "recording the verdict releases it on the next call");
+    });
+  }
+  {
+    const repo = await approvedRepo(undefined);
+    deny(repo, 2);
+    await live(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "the policy off never holds"); });
+  }
+  {
+    const repo = plannedRepo({ config: { policies: { holdUnclassified: true } } });
+    markTasks(repo, ALL);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED" });
+    await withServer(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "general mode never holds"); });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 3);
+    const [a, b] = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      await call("kukulu_cleanroom_record", { text: `#${a}: offline test — fixture`, kind: "verdict" });
+      await call("kukulu_cleanroom_record", { text: `#${b}: prior-art attempt — a probe`, kind: "verdict" });
+      const n = await call("kukulu_next");
+      const count = Number(/held before summarize: (\d+) denied/.exec(n.reason)?.[1]);
+      eq(count, summarizeEntries(readEntries(LOG(repo))).denials.verdicts.unclassified, "the count equals the verifier's verdicts.unclassified for the same chain");
+    });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    appendEntry(LOG(repo), { kind: "egress", stage: "controller", role: "session", tool: null, target: "evil.example:443", decision: "denied", reason: "not allowed by this flight's policy" });
+    await live(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "an egress refusal is not counted"); });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 23);
+    const seqs = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.reason, TEXT(23, `${seqs.slice(0, 20).map((x) => `#${x}`).join(", ")} and 3 more`, seqs[0]), "twenty-three denials list twenty seqs and 3 more");
+    });
+  }
 }
 
 // ---------------------------------------------------------------- node mcp/server.mjs --genesis (P0-03)

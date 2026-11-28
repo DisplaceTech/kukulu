@@ -36,6 +36,7 @@ All notable changes to this plugin. Format follows
 - Every stage prompt names its skill file by absolute path and says it is a file to read, not a command (U-05).
 - The implementer's commit message goes to `.kukulu-scratch/commit-<ID>.txt`, excluded per clone (U-06).
 - `kukulu_plan_commit` refuses a plan with no constraint rules and no stated reason (U-07).
+- `policies.holdUnclassified` holds a clean-room flight before its summary until every denied call has a verdict (U-08, patent pending).
 - A generated agent file names the served id for a role on a configured runner, so the probe and the stage ask for one id; run `kukulu_agents_sync` after updating (A-04).
 
 ### Fixed
