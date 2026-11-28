@@ -2579,6 +2579,30 @@ function baseHealth(st) {
   }
 }
 
+/**
+ * Everything nextDecision decides before its genesis step, in one place so `--genesis` and kukulu_next
+ * cannot disagree about whether a genesis is due. `early` is a return that precedes the genesis;
+ * else `due` says whether the policy file exists and the state has no clean-room record yet.
+ */
+function genesisDue(s, st, c, forcedHalt = null) {
+  const early = (stage, reason, why) => ({ early: { stage, reason, why } });
+  if (!s.specPresent) return early("halt", "docs/SPEC.md is missing; nothing to build from", "no-spec");
+  const policyPresent = cleanroomOn(c);
+  const broken = cleanroomModeBreak(st, policyPresent, s.planPresent);
+  if (broken) return early("halt", modeBreakText(broken), "mode-break");
+  if (forcedHalt) return early("halt", forcedHalt, "forced");
+  if (st.halted) return early("halt", st.haltCap || st.halted.includes("kukulu_run_resume") ? st.halted : `${st.halted} — ${RESUME_HINT}`, "halted");
+  if (st.awaitingSigning) {
+    const mb = git(["merge-base", c.baseBranch, "HEAD"], { allowFail: true }).out || "<merge-base>";
+    return early("done", `awaiting signing: ${st.awaitingSigning.unsigned} unsigned commit(s), oldest ${String(st.awaitingSigning.first).slice(0, 7)}. ${nextSteps(mb)}`, "awaiting-signing");
+  }
+  if (st.archived && !s.planPresent && exists(path.join(ROOT, st.archived.dir, "SPEC.md")) && read(P.spec) === read(path.join(ROOT, st.archived.dir, "SPEC.md"))) {
+    return early("done", `flight ${st.archived.slug} is archived in ${st.archived.dir}; edit docs/SPEC.md for the next flight, then run /kukulu:go-flight`, "archived");
+  }
+  if (policyPresent && !st.cleanroom) return { due: true };
+  return { due: false, reason: policyPresent ? null : `no clean-room policy at ${c.cleanroom.policy}; without one the flight runs in general mode and has no genesis` };
+}
+
 function nextDecision(forcedHalt = null) {
   const routing = resolveRouting();
   const s = status();
@@ -2684,21 +2708,10 @@ function nextDecision(forcedHalt = null) {
     };
   };
 
-  if (!s.specPresent) return stage("halt", "docs/SPEC.md is missing; nothing to build from");
-  const policyPresent = cleanroomOn(c);
-  const broken = cleanroomModeBreak(st, policyPresent, s.planPresent);
-  if (broken) return stage("halt", modeBreakText(broken));
-  if (forcedHalt) return stage("halt", forcedHalt);
-  if (st.halted) return stage("halt", st.haltCap || st.halted.includes("kukulu_run_resume") ? st.halted : `${st.halted} — ${RESUME_HINT}`);
-  if (st.awaitingSigning) {
-    const mb = git(["merge-base", c.baseBranch, "HEAD"], { allowFail: true }).out || "<merge-base>";
-    return stage("done", `awaiting signing: ${st.awaitingSigning.unsigned} unsigned commit(s), oldest ${String(st.awaitingSigning.first).slice(0, 7)}. ${nextSteps(mb)}`);
-  }
-  if (st.archived && !s.planPresent && exists(path.join(ROOT, st.archived.dir, "SPEC.md")) && read(P.spec) === read(path.join(ROOT, st.archived.dir, "SPEC.md"))) {
-    return stage("done", `flight ${st.archived.slug} is archived in ${st.archived.dir}; edit docs/SPEC.md for the next flight, then run /kukulu:go-flight`);
-  }
+  const early = genesisDue(s, st, c, forcedHalt);
+  if (early.early) return stage(early.early.stage, early.early.reason);
   // Past the halted, awaiting-signing and archived-done returns: a finished or stopped flight never starts or re-checks its clean-room log (SPEC C-01).
-  if (policyPresent && !st.cleanroom) cleanroomGenesis(c, st);
+  if (early.due) cleanroomGenesis(c, st);
   gateResult = runGate("controller", st);
   if (gateResult && !gateResult.ok) return stage("halt", `clean-room gate failed: ${gateResult.failed.check}: ${gateResult.failed.reason}`);
   if (!s.planPresent || !s.progressPresent || !s.configPresent) {
@@ -5991,6 +6004,25 @@ function handle(req) {
     }
     default:
       return fail(-32601, `method not found: ${method}`);
+  }
+}
+
+// `node mcp/server.mjs --genesis`: write the flight's genesis entry without a session (the sandbox
+// launcher calls it before the container starts). One JSON line on stdout, then exit.
+if (process.argv[2] === "--genesis") {
+  const out = (obj, code) => { process.stdout.write(`${JSON.stringify(obj)}\n`); process.exit(code); };
+  try {
+    checkLayout();
+    const c = cfg();
+    const st = loadState();
+    if (st.cleanroom?.genesis) out({ ok: true, genesis: st.cleanroom.genesis, written: false }, 0);
+    const due = genesisDue(status(), st, c);
+    if (due.early) out({ ok: true, genesis: null, written: false, reason: due.early.reason }, 0);
+    if (!due.due) out({ ok: true, genesis: null, written: false, reason: due.reason }, 0);
+    cleanroomGenesis(c, st);
+    out({ ok: true, genesis: st.cleanroom.genesis, written: true }, 0);
+  } catch (e) {
+    out({ ok: false, error: e instanceof ToolError || e instanceof CleanroomError ? e.message : `${e.message}` }, 1);
   }
 }
 

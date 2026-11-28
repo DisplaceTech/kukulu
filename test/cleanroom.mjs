@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
-  finish, ok, eq, like, isError, ROOT, plannedRepo, cleanroomRepo, withServer, runHook, mkDir, writeFile, readFile, hasFile, git, subject, testKeyFor, addPlan, commitTask, setState, tempPlugin, markTasks, startServer, logCall, buildBundle, mkFakeProbe,
+  finish, ok, eq, like, isError, ROOT, plannedRepo, cleanroomRepo, withServer, runHook, mkDir, writeFile, readFile, hasFile, git, subject, testKeyFor, addPlan, commitTask, setState, tempPlugin, markTasks, startServer, logCall, buildBundle, mkFakeProbe, runGenesis,
 } from "./harness.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash as sha, generateKeyPairSync } from "node:crypto";
@@ -2294,6 +2294,95 @@ eq(LANGUAGES.join(","), "rust,c,cpp,go,python,javascript,typescript,java,php", "
     const everything = [".kukulu/state.json", ".kukulu/cleanroom/log.jsonl", ".kukulu/feedback.jsonl"].map((f) => (hasFile(repo, f) ? readFile(repo, f) : "")).join("\n");
     ok(!everything.includes(marker) && !JSON.stringify(probe.calls()).includes(marker), "no token value is in the state, the chain or the feedback file");
   }, { env });
+}
+
+// ---------------------------------------------------------------- node mcp/server.mjs --genesis (P0-03)
+
+{
+  const logBytes = (repo) => (hasFile(repo, ".kukulu/cleanroom/log.jsonl") ? readFile(repo, ".kukulu/cleanroom/log.jsonl") : null);
+  const head = (repo) => git(repo, ["rev-parse", "HEAD"]);
+
+  const repo = cleanroomRepo();
+  const first = runGenesis(repo);
+  const entries = logOf(repo);
+  eq(first.status + "|" + entries.length + "|" + entries[0]?.kind, "0|1|genesis", "--genesis in a project with a policy and no state writes entry 1");
+  eq(JSON.stringify(first.line), JSON.stringify({ ok: true, genesis: entries[0].hash, written: true }), "...printing ok, the entry's hash and written: true on one line");
+  eq(subject(repo), "chore: clean-room genesis", "...and commits it as chore: clean-room genesis");
+  const bytes = logBytes(repo);
+  const at = head(repo);
+  const second = runGenesis(repo);
+  eq(JSON.stringify(second.line), JSON.stringify({ ok: true, genesis: entries[0].hash, written: false }), "a second --genesis prints written: false");
+  ok(logBytes(repo) === bytes && head(repo) === at, "...and appends nothing (log byte-identical, HEAD unmoved)");
+
+  const noneDue = (name, repo, re) => {
+    const h = head(repo);
+    const r = runGenesis(repo);
+    ok(r.status === 0 && r.line?.ok === true && r.line.genesis === null && r.line.written === false && re.test(r.line.reason ?? ""), `none due: ${name}`);
+    ok(!hasFile(repo, ".kukulu/cleanroom/log.jsonl") && head(repo) === h, "...no log file, HEAD unmoved");
+  };
+  {
+    const r = cleanroomRepo();
+    git(r, ["rm", "-q", "docs/SPEC.md"]);
+    git(r, ["commit", "-qm", "drop the spec"]);
+    noneDue("no docs/SPEC.md", r, /docs\/SPEC\.md is missing/);
+  }
+  noneDue("no policy file", plannedRepo(), /^no clean-room policy at docs\/cleanroom\.json; without one the flight runs in general mode and has no genesis$/);
+  {
+    const r = cleanroomRepo();
+    setState(r, { cleanroom: { mode: "general" } });
+    noneDue("a mode break", r, /clean-room coverage is broken/);
+  }
+  {
+    const r = cleanroomRepo();
+    setState(r, { halted: "stopped by a test" });
+    noneDue("a halted flight", r, /stopped by a test/);
+  }
+  {
+    const r = cleanroomRepo();
+    setState(r, { awaitingSigning: { unsigned: 2, first: "abcdef1234" } });
+    noneDue("a flight awaiting signing", r, /awaiting signing: 2 unsigned commit/);
+  }
+  {
+    const r = cleanroomRepo();
+    writeFile(r, "docs/flights/old/SPEC.md", readFile(r, "docs/SPEC.md"));
+    git(r, ["add", "-A"]);
+    git(r, ["commit", "-qm", "archive"]);
+    setState(r, { archived: { dir: "docs/flights/old", slug: "old" } });
+    noneDue("an archived flight whose spec has not changed", r, /flight old is archived in docs\/flights\/old/);
+  }
+  {
+    const r = cleanroomRepo();
+    ok(runGenesis(r).line.written === true, "(setup) a genesis is written");
+    setState(r, { halted: "stopped by a test" });
+    const again = runGenesis(r);
+    eq(again.line?.written + "|" + (again.line?.genesis === logOf(r)[0].hash), "false|true", "a halted flight that has a genesis answers written: false");
+  }
+  {
+    const r = cleanroomRepo({ policy: JSON.stringify({ ...JSON.parse(EXAMPLE), runners: { locality: "local" } }) });
+    const h = head(r);
+    const res = runGenesis(r);
+    ok(res.status === 1 && res.line?.ok === false && /^clean-room genesis refused: routing: planner resolves to opus on runner anthropic \(locality remote\)/.test(res.line.error), "a routing refusal exits 1 with kukulu_next's text and writes nothing");
+    ok(!hasFile(r, ".kukulu/cleanroom/log.jsonl") && head(r) === h, "...no log, HEAD unmoved");
+  }
+  {
+    const a = cleanroomRepo();
+    const b = cleanroomRepo();
+    const keyFile = path.join(mkDir("kukulu-key-"), "ed25519.pem");
+    const env = { KUKULU_CLEANROOM_KEY: keyFile };
+    runGenesis(a, env);
+    await live(b, async ({ call }) => { await call("kukulu_next"); }, { env });
+    const strip = (e) => { const { head: _h, ...data } = e.data; return JSON.stringify({ keys: Object.keys(e), stage: e.stage, role: e.role, data }); };
+    eq(strip(logOf(a)[0]), strip(logOf(b)[0]), "a genesis written by --genesis and one written by kukulu_next have the same keys and the same data apart from head");
+  }
+  {
+    const r = cleanroomRepo();
+    runGenesis(r);
+    await live(r, async ({ call }) => {
+      const n = await call("kukulu_next");
+      ok(n.gate?.ok === true, "kukulu_next after --genesis passes its gate");
+      eq(logOf(r).filter((e) => e.kind === "genesis").length, 1, "...and writes no second genesis");
+    });
+  }
 }
 
 finish();

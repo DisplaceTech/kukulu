@@ -8,6 +8,7 @@ All notable changes to this plugin. Format follows
 
 ### Added
 
+- `node mcp/server.mjs --genesis` writes a flight's genesis entry without a session (S-01).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

@@ -749,6 +749,20 @@ export function testKeyFor(repo) {
   return testKeys.get(repo);
 }
 
+/**
+ * Run `node mcp/server.mjs --genesis` over `repo` and return `{ status, line, stdout, stderr }`, `line` being
+ * the one JSON line it printed. The repo's own temp key and an absent global config, unless `env` says otherwise.
+ */
+export function runGenesis(repo, env = {}) {
+  const r = spawnSync(process.execPath, [SERVER, "--genesis"], {
+    encoding: "utf8",
+    env: { ...process.env, KUKULU_PROJECT_DIR: repo, KUKULU_CLEANROOM_KEY: testKeyFor(repo), KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "", ...env },
+  });
+  let line = null;
+  try { line = JSON.parse(r.stdout.trim()); } catch { line = null; }
+  return { status: r.status, line, stdout: r.stdout, stderr: r.stderr };
+}
+
 export function startServer(repo, { env = {}, server = SERVER } = {}) {
   // Isolate every suite from the developer's own machine: point KUKULU_CONFIG
   // at a path that does not exist and force KUKULU_PROFILE unset, so a real
