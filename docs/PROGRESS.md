@@ -42,7 +42,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-07 .kukulu-scratch/ for the commit message
 - [x] P3-08 A plan with no constraint rules is refused
 - [x] P3-09 policies.holdUnclassified and the hold before summarize
-- [ ] P3-10 Phase 3 end: push and record the manual checks
+- [x] P3-10 Phase 3 end: push and record the manual checks
 - [ ] P4-01 rolesUsage takes a rule, and the manifest names it
 - [ ] P4-02 One supersede rule in the metrics, and usage.superseded
 - [ ] P4-03 A zero-token model entry is not a request
@@ -227,3 +227,12 @@ validatePlanTexts adds a constraints problem (exact text) when the parsed config
 ### P3-09 — 50743fc
 
 policies.holdUnclassified (POLICY_KEYS, bool validation, default false only in cfgFrom); unclassifiedDenials(entries) in the server (same rule as summarizeEntries and the verifier); nextDecision halts before offering summarize with the exact text (<=20 seqs then and <k> more); nothing stored in state.halted. Tests changed: policy key counts nine to ten in routing.mjs and state.mjs. Docs: operations row, Halts paragraph (Eleven things), cleanroom.md recording section and who-can-record paragraph, mcp-tools. state.mjs re-run after the last count fix to confirm.
+
+### P3-10 — ceac480
+
+Push: pushed build/2026-11-28 to origin.
+Manual check: NOT VERIFIED (human), four checks:
+(1) a local flight with permissions.mode "dontAsk" and an allow list runs to its end with no prompt, and a command outside the list is denied at once;
+(2) does permissions.defaultMode from .claude/settings.local.json take effect in the next session, and does the variable in its env reach the harness and the MCP server;
+(3) a headless flight (claude -p "/kukulu:go-flight") runs past ten minutes of one stage;
+(4) with policies.holdUnclassified on, a denied call holds the flight and a recorded verdict releases it.
