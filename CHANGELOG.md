@@ -26,6 +26,7 @@ All notable changes to this plugin. Format follows
 - Under `container+proxy` the proxy and the log socket append nothing, and let nothing out, until the genesis exists (S-02, patent pending).
 - The sandbox passes credentials to the engine by name, so no value is on its command line (S-03).
 - A usage record's `round` is its stage's round; a review that requested changes no longer carries the next round's number (R-04).
+- In general mode the summarizer's usage and the controller's last stops are recorded after the flight is archived (R-01).
 - A 0.9.0 attestation bundle is kept as a test fixture and verifies unchanged on 0.9.1.
 
 ## [0.9.0] — 2026-11-14

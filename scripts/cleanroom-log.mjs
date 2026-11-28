@@ -42,14 +42,20 @@ if (!fs.existsSync(policyFile(root))) {
   // General mode (SPEC B-02): a role agent's usage goes to .kukulu/metrics/usage.jsonl. Every other event, and every
   // project that is not a project of this plugin, leaves here at once; the log socket means a sandbox, where the controller owns the files.
   try {
-    if ((input?.hook_event_name === "SubagentStop" || input?.hook_event_name === "Stop") && fs.existsSync(path.join(root, "docs", "kukulu.json")) && !process.env.KUKULU_LOG_SOCKET) {
-      const record = usageFromClaudeCode(input);
-      if (record.role !== null) {
-        const dir = path.join(root, ".kukulu", "metrics");
-        const fresh = !fs.existsSync(dir);
-        fs.mkdirSync(dir, { recursive: true });
-        if (fresh) excludeMetrics(root);
-        fs.appendFileSync(path.join(dir, "usage.jsonl"), `${JSON.stringify(record)}\n`);
+    if ((input?.hook_event_name === "SubagentStop" || input?.hook_event_name === "Stop") && !process.env.KUKULU_LOG_SOCKET) {
+      const configured = fs.existsSync(path.join(root, "docs", "kukulu.json"));
+      const archived = !configured && archivedDir(root) !== null;
+      if (configured || archived) {
+        const record = usageFromClaudeCode(input);
+        // After an archive (rule b) a role agent of the flight, or a session already in the file, still counts; no one else.
+        const wanted = configured ? record.role !== null : (record.role !== null && record.role !== "controller") || knownSession(root, record.session);
+        if (wanted) {
+          const dir = path.join(root, ".kukulu", "metrics");
+          const fresh = !fs.existsSync(dir);
+          fs.mkdirSync(dir, { recursive: true });
+          if (fresh) excludeMetrics(root);
+          fs.appendFileSync(path.join(dir, "usage.jsonl"), `${JSON.stringify(record)}\n`);
+        }
       }
     }
   } catch {
@@ -90,6 +96,32 @@ async function record(logPath, fields) {
   return cr.appendEntry(logPath, fields);
 }
 
+/** The archive directory of a flight that has been archived (`state.archived.dir`), else null. */
+function archivedDir(root) {
+  try {
+    const dir = JSON.parse(fs.readFileSync(path.join(root, ".kukulu", "state.json"), "utf8"))?.archived?.dir;
+    return typeof dir === "string" && dir ? dir : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether `session` already appears in usage.jsonl: after an archive only a session of that flight may add to it. */
+function knownSession(root, session) {
+  if (typeof session !== "string" || !session) return false;
+  try {
+    return fs.readFileSync(path.join(root, ".kukulu", "metrics", "usage.jsonl"), "utf8").split("\n").some((l) => {
+      try {
+        return JSON.parse(l)?.session === session;
+      } catch {
+        return false;
+      }
+    });
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Stage and round from `.kukulu/state.json`, as the usage record wants them: both from the open span of the timeline
  * (its last record when that is a start), so a review that requested changes keeps its own round and not the next one's.
@@ -97,7 +129,15 @@ async function record(logPath, fields) {
  */
 function stageAndRound() {
   try {
-    const st = JSON.parse(fs.readFileSync(path.join(root, ".kukulu", "state.json"), "utf8"));
+    let st = JSON.parse(fs.readFileSync(path.join(root, ".kukulu", "state.json"), "utf8"));
+    // After an archive the live state has no timeline: the flight's own is in its archive directory.
+    if (!(Array.isArray(st?.timeline) && st.timeline.length) && typeof st?.archived?.dir === "string") {
+      try {
+        st = JSON.parse(fs.readFileSync(path.join(root, st.archived.dir, "state.json"), "utf8"));
+      } catch {
+        // an unreadable archive state says nothing
+      }
+    }
     const spans = Array.isArray(st?.timeline) ? st.timeline.filter((r) => r && (r.event === "start" || r.event === "end")) : [];
     const last = spans.at(-1);
     if (last?.event !== "start") return { stage: null, round: null };

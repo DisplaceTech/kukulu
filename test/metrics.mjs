@@ -221,6 +221,41 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(logOf(cr).filter((e) => e.kind === "usage").length, 1, "...and the chain has the entry");
 }
 
+// ---------------------------------------------------------------- general mode after an archive (P1-03)
+
+{
+  const env = (repo) => ({ CLAUDE_PROJECT_DIR: repo, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const lines = (repo) => (fs.existsSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl")) ? fs.readFileSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const archivedRepo = (base = mkRepo()) => {
+    writeFile(base, "docs/flights/w1/state.json", JSON.stringify({ timeline: [{ event: "start", stage: "summarize", round: 0 }] }));
+    setState(base, { archived: { slug: "w1", dir: "docs/flights/w1", at: "2026-11-14T10:00:00.000Z" } });
+    return base;
+  };
+  const sub = (repo, extra = {}) => runHook(LOGGER, { hook_event_name: "SubagentStop", agent_type: "kukulu-summarizer", agent_transcript_path: FULL, session_id: "s-1", cwd: repo, ...extra }, env(repo));
+  const ctl = (repo, extra = {}) => runHook(LOGGER, { hook_event_name: "Stop", transcript_path: FULL, session_id: "s-1", cwd: repo, ...extra }, env(repo));
+
+  const repo = archivedRepo();
+  const r = sub(repo);
+  eq(r.status + "|" + r.stdout + r.stderr + "|" + lines(repo).length, "0||1", "a summarizer SubagentStop after an archive writes one record");
+  eq(lines(repo)[0].stage + "|" + lines(repo)[0].round + "|" + lines(repo)[0].role, "summarize|0|summarizer", "...with stage summarize, from the archived timeline");
+  ctl(repo);
+  eq(lines(repo).length + "|" + lines(repo).at(-1).role, "2|controller", "a controller Stop whose session is in the file writes one");
+  ctl(repo, { session_id: "s-other" });
+  eq(lines(repo).length, 2, "a Stop of a session not in the file writes nothing");
+  sub(repo, { agent_type: "general-purpose", session_id: "s-other" });
+  eq(lines(repo).length, 2, "another agent type after an archive writes nothing");
+
+  const plain = mkRepo();
+  sub(plain);
+  ctl(plain);
+  ok(!fs.existsSync(path.join(plain, ".kukulu", "metrics")), "a project with neither docs/kukulu.json nor an archive writes nothing");
+
+  const cr = cleanroomRepo();
+  setState(cr, { cleanroom: { genesis: "a".repeat(64) }, archived: { slug: "w1", dir: "docs/flights/w1", at: "2026-11-14T10:00:00.000Z" } });
+  sub(cr);
+  ok(!fs.existsSync(path.join(cr, ".kukulu", "metrics", "usage.jsonl")), "clean-room mode writes nothing to usage.jsonl after an archive");
+}
+
 // ---------------------------------------------------------------- the controller on Stop (P0-04)
 
 {
