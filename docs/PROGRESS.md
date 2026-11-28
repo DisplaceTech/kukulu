@@ -46,7 +46,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-01 rolesUsage takes a rule, and the manifest names it
 - [x] P4-02 One supersede rule in the metrics, and usage.superseded
 - [x] P4-03 A zero-token model entry is not a request
-- [~] P4-04 usage.unread
+- [x] P4-04 usage.unread
 - [ ] P4-05 A cost is called an estimate, and the comparison's header lines
 - [ ] P4-06 Cache, tool-call and API-error rows
 - [ ] P4-07 tree.commits counts the commit that carries the file
@@ -248,3 +248,7 @@ countedRecords applies one rule to both sources and returns {records, superseded
 ### P4-03 — 17a06bc
 
 rolesAndTotals skips a models entry whose four token counts are all 0 (no request, no reported model); apiErrors unchanged; the adapter untouched. Existing assertion changed (fixture transcript: 5 requests becomes 4). metrics.md and changelog updated.
+
+### P4-04 — d320906
+
+buildMetrics usage.unread {unparsed, error, invalid, unattributed}; usageFromChain returns unattributed; metricsInputs passes unparsed for usage.jsonl; compareMetrics header.<side>.unread (sum, or "not recorded"); compare-flights prints the floor line and the not-recorded line after the header lines. Fixtures regenerated and checked (only the two new lines and header.unread changed). Docs updated.
