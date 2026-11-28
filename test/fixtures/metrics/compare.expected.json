@@ -222,6 +222,30 @@
         "diff": 0.1
       },
       {
+        "label": "planner stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "planner toolErrors",
         "a": 2,
         "b": 2,
@@ -280,6 +304,30 @@
         "a": 11.7,
         "b": 10,
         "diff": -1.7
+      },
+      {
+        "label": "implementer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
       },
       {
         "label": "implementer toolErrors",
@@ -342,6 +390,30 @@
         "diff": 1.7
       },
       {
+        "label": "reviewer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "reviewer toolErrors",
         "a": 2,
         "b": 2,
@@ -398,6 +470,30 @@
       {
         "label": "summarizer outputPerActiveSecond",
         "a": 0.7,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer other",
+        "a": "not recorded",
         "b": "not recorded",
         "diff": null
       },
@@ -460,6 +556,30 @@
         "a": 1.3,
         "b": 1.5,
         "diff": 0.2
+      },
+      {
+        "label": "controller stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
       },
       {
         "label": "controller toolErrors",

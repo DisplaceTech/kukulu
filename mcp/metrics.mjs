@@ -167,7 +167,7 @@ export function usageFromChain(entries) {
 }
 
 const TOKEN_KEYS = ["requests", "input", "output", "cacheRead", "cacheWrite"];
-const PER_ROLE_NULLS = ["reported", ...TOKEN_KEYS, "activeSeconds", "outputPerActiveSecond", "toolCalls", "toolErrors", "apiErrors", "cost", "costSource"];
+const PER_ROLE_NULLS = ["reported", ...TOKEN_KEYS, "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolCalls", "toolErrors", "apiErrors", "cost", "costSource"];
 
 // ⚠️ ASSUMPTION: Anthropic first-party list prices, dollars per million tokens, as published on RATES_AS_OF.
 // An adapter whose harness reports no cost leaves the record's cost null, so such a record is priced from its token
@@ -229,7 +229,10 @@ function countedRecords(usage) {
   return [...(usage.source === "usage.jsonl" ? lastOf(others, (r) => JSON.stringify([r.session, r.agent, r.first])) : others), ...controller];
 }
 
-function rolesAndTotals(usage, routing) {
+// The timeline stage each role's own time is measured by; the controller has none.
+const STAGE_OF_ROLE = { planner: "plan", implementer: "implement", reviewer: "review", summarizer: "summarize" };
+
+function rolesAndTotals(usage, routing, spans = null) {
   const records = usage ? countedRecords(usage) : [];
   const roles = {};
   const missing = [];
@@ -250,11 +253,19 @@ function rolesAndTotals(usage, routing) {
       reported.add(name);
       for (const k of TOKEN_KEYS) tokens[k] += m[k];
     }
+    // A 0.9.0 record has no toolMs: its value is undefined, which is no number and counts as absent.
     const sumOf = (key) => {
-      const values = mine.map((r) => r[key]).filter((v) => v !== null);
+      const values = mine.map((r) => r[key]).filter((v) => typeof v === "number");
       return values.length ? values.reduce((t, v) => t + v, 0) : null;
     };
     const activeMs = sumOf("activeMs");
+    const toolMs = sumOf("toolMs");
+    const longest = mine.map((r) => r.longestToolMs).filter((v) => typeof v === "number");
+    // The role's own stage spans over every round; an open span counts up to now. Null without a timeline or a span of that stage.
+    const own = spans && STAGE_OF_ROLE[role] ? spans.filter((x) => x.stage === STAGE_OF_ROLE[role]) : [];
+    const stageSeconds = own.length ? secs(own.reduce((t, x) => t + x.ms, 0)) : null;
+    const activeSeconds = activeMs === null ? null : secs(activeMs);
+    const toolSeconds = toolMs === null ? null : secs(toolMs);
     // A role on a non-Anthropic runner is never priced, even when its model name looks like one; the controller has
     // no routed runner, so it is priced from the model names alone (a local model has no rate).
     const priceable = role === "controller" || head.runner === "anthropic";
@@ -265,8 +276,13 @@ function rolesAndTotals(usage, routing) {
       ...head,
       reported: [...reported].sort(),
       ...tokens,
-      activeSeconds: activeMs === null ? null : secs(activeMs),
+      activeSeconds,
       outputPerActiveSecond: activeMs ? Math.round((tokens.output / (activeMs / 1000)) * 10) / 10 : null,
+      stageSeconds,
+      toolSeconds,
+      longestToolSeconds: longest.length ? secs(Math.max(...longest)) : null,
+      // What is left of the stage after model wait and tool wait; never clamped, so a negative number shows the sums disagree.
+      otherSeconds: stageSeconds === null || activeSeconds === null || toolSeconds === null ? null : stageSeconds - activeSeconds - toolSeconds,
       toolCalls: sumOf("toolCalls"),
       toolErrors: sumOf("toolErrors"),
       apiErrors: sumOf("apiErrors"),
@@ -304,7 +320,7 @@ export function buildMetrics(inputs = {}) {
   const spec = isObj(i.spec) && typeof i.spec.title === "string" && typeof i.spec.sha256 === "string" ? { title: i.spec.title, sha256: i.spec.sha256 } : null;
   const timeline = state && Array.isArray(state.timeline) ? state.timeline : null;
   const usageIn = isObj(i.usage) ? i.usage : null;
-  const per = rolesAndTotals(usageIn, i.routing);
+  const per = rolesAndTotals(usageIn, i.routing, timeline ? spansOf(timeline, stamp(i.now)).spans : null);
   return {
     v: METRICS_VERSION,
     plugin: i.plugin ?? null,
@@ -349,7 +365,10 @@ export function buildMetrics(inputs = {}) {
 const NOT_RECORDED = "not recorded";
 const STAGE_ORDER = ["plan", "implement", "review", "summarize"];
 const FACT_ROLES = ["model", "runner", "family"];
-const USAGE_ROWS = ["requests", "input", "output", "activeSeconds", "outputPerActiveSecond", "toolErrors", "cost"];
+const USAGE_ROWS = ["requests", "input", "output", "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolErrors", "cost"];
+// Fields added after 0.9.0 are absent from an older file, which is not the same as null: it was never recorded.
+const ROW_LABELS = { stageSeconds: "stage seconds", toolSeconds: "tool wait", longestToolSeconds: "longest tool wait", otherSeconds: "other" };
+const ADDED_ROWS = new Set(Object.keys(ROW_LABELS));
 
 const orderedStages = (names) => [...STAGE_ORDER.filter((s) => names.includes(s)), ...names.filter((s) => !STAGE_ORDER.includes(s)).sort()];
 
@@ -399,8 +418,13 @@ export function compareMetrics(a, b) {
     const [ea, eb] = [A.roles?.[role], B.roles?.[role]];
     for (const k of FACT_ROLES) roles.push(row(`${role} ${k}`, ea?.[k], eb?.[k]));
     for (const k of USAGE_ROWS) {
-      const val = (e) => (isObj(e) ? (e.usage === null ? NOT_RECORDED : (e[k] ?? null)) : null);
-      roles.push(row(`${role} ${k}`, val(ea), val(eb)));
+      const val = (e) => {
+        if (!isObj(e)) return null;
+        if (e.usage === null) return NOT_RECORDED;
+        if (ADDED_ROWS.has(k) && !(k in e)) return NOT_RECORDED;
+        return e[k] ?? null;
+      };
+      roles.push(row(`${role} ${ROW_LABELS[k] ?? k}`, val(ea), val(eb)));
     }
   }
   for (const k of ["requests", "input", "output", "cost"]) {

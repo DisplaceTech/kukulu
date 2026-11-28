@@ -30,3 +30,8 @@ the implementer and reviewer, one activation, a different spec hash and no
 summarizer record. `compare.expected.txt` and `compare.expected.json` are what
 `scripts/compare-flights.mjs` prints for them without and with `--json`; they
 were read through once against the rules in `docs/metrics.md` before being kept.
+
+`tool-wait.inputs.json` is synthetic and small: two implement spans (3,600 s in
+round 0, 1,200 s in round 1) and two implementer records, so that a test can
+work out a role's `stageSeconds` (4800), `activeSeconds` (1500), `toolSeconds`
+(2100), `longestToolSeconds` (1800) and `otherSeconds` (1200) by hand.

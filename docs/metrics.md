@@ -134,6 +134,10 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `roles.<role>.requests`, `roles.<role>.input`, `roles.<role>.output`, `roles.<role>.cacheRead`, `roles.<role>.cacheWrite` | the sums of the role's records' `models` |
 | `roles.<role>.activeSeconds` | the sum of the records' non-null `activeMs`, in whole seconds |
 | `roles.<role>.outputPerActiveSecond` | `output` over the active seconds, rounded to one decimal; `null` without active time |
+| `roles.<role>.toolSeconds` | the sum of the records' non-null `toolMs`, in whole seconds; `null` when every record's is `null`, as it is for a record written by 0.9.0 |
+| `roles.<role>.longestToolSeconds` | the largest of the records' non-null `longestToolMs`, in whole seconds; `null` likewise |
+| `roles.<role>.stageSeconds` | the sum of the role's own stage spans of the timeline in every round (planner `plan`, implementer `implement`, reviewer `review`, summarizer `summarize`; an open span counts up to now); `null` without a timeline or a span of that stage, and for the controller |
+| `roles.<role>.otherSeconds` | `stageSeconds` minus `activeSeconds` minus `toolSeconds`; `null` when any of the three is `null`, and for the controller; never clamped, so a negative number says the sums disagree |
 | `roles.<role>.toolCalls`, `roles.<role>.toolErrors`, `roles.<role>.apiErrors` | sums of the records' non-null values; `null` when every record's is `null` |
 | `roles.<role>.cost` | the sum, rounded to six decimals, of each record's reported `cost`, or of its [list-price cost](#cost) when it reported none; only for a role on the `anthropic` runner, or the controller; `null` when any record has neither |
 | `roles.<role>.costSource` | `reported` when every record carried its own cost, `rates` when every one was priced from the rate table, `mixed` otherwise; `null` with `cost` |
@@ -157,11 +161,13 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 
 `kukulu_pr_finalize` also commits the file, alone, as `chore: flight metrics` before it pushes (into `docs/flights/<slug>/` for an archived flight), so it reaches the pull request. Known limit: the summarizer has not stopped when that runs, so the committed file has `roles.summarizer.usage: null` and `totals.missing` naming it. In general mode `kukulu_metrics` called after the flight includes the summarizer's record; in clean-room mode the log has stopped at the archive, so it stays missing.
 
+Reading a role's time: `activeSeconds` is the wait on the model, `toolSeconds` the wait on tool calls (a permission prompt is inside it, because the transcript cannot tell the two apart), `stageSeconds` the span the stage was open, and `otherSeconds` what is left of it (the agent's own overhead, hand-offs, and anything no record covers). A `longestToolSeconds` far above the longest command in the project usually means the agent waited for a human.
+
 ## Comparing two flights
 
 `node scripts/compare-flights.mjs <a> <b> [--json]` prints two flights' metrics side by side. `<a>` and `<b>` are each a `METRICS.json` file or a directory holding one. It reads and prints and never writes a file. The text starts with one line per flight (slug, harness names and versions, plugin version, mode and the first twelve characters of the spec hash), then five sections: Outcome, Wall time, Rounds, Roles and Friction, one row per line with the value of A, the value of B and the difference (B minus A, with its sign). `--json` prints the same data as one object, `compareMetrics` of `mcp/metrics.mjs`.
 
-- A value the flight does not have prints `n/a`.
+- A value the flight does not have prints `n/a`. A role's rows `stage seconds`, `tool wait`, `longest tool wait` and `other` follow its `outputPerActiveSecond`; a `METRICS.json` written by 0.9.0 lacks the four fields and prints `not recorded` in them, while a file that has them with `null` prints `n/a`.
 - A role with no usage record prints `not recorded` in its usage rows (its model, runner and family keep their values), and has no difference.
 - A total that leaves a role out prints `<value> partial (<roles> not recorded)`, so two flights are never compared on totals that silently differ in coverage.
 - When the two spec hashes differ, or either is missing, the line `the two flights were built from different specs; the comparison below is not like for like` follows the two header lines.

@@ -1,0 +1,94 @@
+{
+ "plugin": "0.9.1",
+ "flight": "tool-wait",
+ "state": {
+  "round": 1,
+  "timeline": [
+   {
+    "event": "start",
+    "stage": "implement",
+    "round": 0,
+    "at": "2026-11-27T10:00:00.000Z"
+   },
+   {
+    "event": "end",
+    "stage": "implement",
+    "round": 0,
+    "at": "2026-11-27T11:00:00.000Z"
+   },
+   {
+    "event": "start",
+    "stage": "implement",
+    "round": 1,
+    "at": "2026-11-27T11:06:40.000Z"
+   },
+   {
+    "event": "end",
+    "stage": "implement",
+    "round": 1,
+    "at": "2026-11-27T11:26:40.000Z"
+   }
+  ]
+ },
+ "usage": {
+  "source": "usage.jsonl",
+  "chainHead": null,
+  "records": [
+   {
+    "v": 1,
+    "harness": "claude-code",
+    "session": "s-0Z",
+    "agent": "kukulu-implementer",
+    "role": "implementer",
+    "stage": "implement",
+    "round": 0,
+    "models": {
+     "m-one": {
+      "requests": 2,
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0
+     }
+    },
+    "first": "2026-11-27T10:00:10.000Z",
+    "last": "2026-11-27T10:00:10.000Z",
+    "activeMs": 1000000,
+    "toolMs": 2000000,
+    "longestToolMs": 1800000,
+    "toolCalls": 3,
+    "toolErrors": 0,
+    "apiErrors": 0,
+    "cost": null
+   },
+   {
+    "v": 1,
+    "harness": "claude-code",
+    "session": "s-0Z",
+    "agent": "kukulu-implementer",
+    "role": "implementer",
+    "stage": "implement",
+    "round": 0,
+    "models": {
+     "m-one": {
+      "requests": 2,
+      "input": 10,
+      "output": 5,
+      "cacheRead": 0,
+      "cacheWrite": 0
+     }
+    },
+    "first": "2026-11-27T11:10:00.000Z",
+    "last": "2026-11-27T11:10:00.000Z",
+    "activeMs": 500000,
+    "toolMs": 100000,
+    "longestToolMs": 60000,
+    "toolCalls": 3,
+    "toolErrors": 0,
+    "apiErrors": 0,
+    "cost": null
+   }
+  ]
+ },
+ "now": "2026-11-27T12:00:00.000Z"
+}

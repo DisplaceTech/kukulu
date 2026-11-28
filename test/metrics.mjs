@@ -400,7 +400,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(json(b.roles.implementer.reported), '["q-a","q-b"]', "...and lists the reported models sorted");
   eq(b.roles.implementer.activeSeconds + "|" + b.roles.implementer.outputPerActiveSecond, "15|3.7", "outputPerActiveSecond is output over active seconds, to one decimal (55 / 15 s)");
   eq(json(b.roles.implementer.toolCalls), "2", "tool counts sum");
-  eq(json(b.roles.summarizer), json({ model: null, runner: null, locality: null, family: null, usage: null, reported: null, requests: null, input: null, output: null, cacheRead: null, cacheWrite: null, activeSeconds: null, outputPerActiveSecond: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null, costSource: null }), "a missing summarizer record gives usage null and every token field null");
+  eq(json(b.roles.summarizer), json({ model: null, runner: null, locality: null, family: null, usage: null, reported: null, requests: null, input: null, output: null, cacheRead: null, cacheWrite: null, activeSeconds: null, outputPerActiveSecond: null, stageSeconds: null, toolSeconds: null, longestToolSeconds: null, otherSeconds: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null, costSource: null }), "a missing summarizer record gives usage null and every token field null");
   eq(json(b.totals.missing), '["planner","reviewer","summarizer","controller"]', "...and totals.missing lists the roles without records, in order");
   eq(json([b.totals.requests, b.totals.input, b.totals.output]), "[6,125,55]", "totals sum only the roles that have records");
   const none = buildMetrics({});
@@ -719,6 +719,46 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const fromServer = pairsIn("mcp/server.mjs", "DEFAULT_SIMILARITY_LANGUAGES");
   ok(fromServer.length > 20, "the server's language map was found");
   eq(pairsIn("scripts/compare-flights.mjs", "TREE_LANGUAGES"), fromServer, "the script's language map equals the server's DEFAULT_SIMILARITY_LANGUAGES");
+}
+
+// ---------------------------------------------------------------- tool wait, stage seconds and the rest (P1-05)
+
+{
+  const json = (x) => JSON.stringify(x);
+  const inputs = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "metrics", "tool-wait.inputs.json"), "utf8"));
+  const imp = buildMetrics(inputs).roles.implementer;
+  eq(json([imp.stageSeconds, imp.activeSeconds, imp.toolSeconds, imp.longestToolSeconds, imp.otherSeconds]), "[4800,1500,2100,1800,1200]", "two implement spans and two records give the four values");
+  const short = JSON.parse(JSON.stringify(inputs));
+  short.state.timeline = short.state.timeline.slice(0, 2);
+  short.usage.records[0].activeMs = 2000000;
+  short.usage.records[1].activeMs = 2000000;
+  const neg = buildMetrics(short).roles.implementer;
+  eq(neg.stageSeconds + "|" + neg.otherSeconds, "3600|-2500", "otherSeconds is not clamped");
+  const bare = JSON.parse(JSON.stringify(inputs));
+  delete bare.state.timeline;
+  const noTimeline = buildMetrics(bare).roles.implementer;
+  eq(json([noTimeline.stageSeconds, noTimeline.otherSeconds, noTimeline.toolSeconds]), "[null,null,2100]", "no timeline gives stageSeconds null and otherSeconds null");
+  const old = JSON.parse(JSON.stringify(inputs));
+  for (const r of old.usage.records) { delete r.toolMs; delete r.longestToolMs; }
+  const legacy = buildMetrics(old).roles.implementer;
+  eq(json([legacy.toolSeconds, legacy.longestToolSeconds, legacy.otherSeconds, legacy.stageSeconds]), "[null,null,null,4800]", "records without toolMs give toolSeconds null and otherSeconds null");
+  const ctl = JSON.parse(JSON.stringify(inputs));
+  ctl.usage.records.push({ ...inputs.usage.records[0], role: "controller", agent: null, session: "s-c" });
+  const c = buildMetrics(ctl).roles.controller;
+  eq(json([c.stageSeconds, c.otherSeconds, c.toolSeconds]), "[null,null,2000]", "the controller has no stageSeconds and no otherSeconds");
+  const none = buildMetrics(inputs).roles.planner;
+  eq(json([none.stageSeconds, none.toolSeconds, none.longestToolSeconds, none.otherSeconds]), "[null,null,null,null]", "a role with no record has the four null");
+
+  // the comparison: A has the fields, B is a 0.9.0 file without them
+  const withFields = buildMetrics(inputs);
+  const { stageSeconds: _s, toolSeconds: _t, longestToolSeconds: _l, otherSeconds: _o, ...rest } = withFields.roles.implementer;
+  const nineZero = { ...withFields, roles: { ...withFields.roles, implementer: rest } };
+  const rows = compareMetrics(withFields, nineZero).sections.roles.filter((r) => r.label.startsWith("implementer ") && /stage seconds|tool wait|other/.test(r.label));
+  eq(json(rows.map((r) => [r.label, r.a, r.b, r.diff])), json([["implementer stage seconds", 4800, "not recorded", null], ["implementer tool wait", 2100, "not recorded", null], ["implementer longest tool wait", 1800, "not recorded", null], ["implementer other", 1200, "not recorded", null]]), "a 0.9.0 file shows not recorded in the four rows");
+  const both = compareMetrics(withFields, buildMetrics(old)).sections.roles.find((r) => r.label === "implementer tool wait");
+  eq(json([both.a, both.b]), "[2100,null]", "a file that has the field as null shows n/a, not not recorded");
+  const order = compareMetrics(withFields, withFields).sections.roles.map((r) => r.label).filter((l) => l.startsWith("planner ")).join(",");
+  eq(order, "planner model,planner runner,planner family,planner requests,planner input,planner output,planner activeSeconds,planner outputPerActiveSecond,planner stage seconds,planner tool wait,planner longest tool wait,planner other,planner toolErrors,planner cost", "the comparison puts the four rows after outputPerActiveSecond");
 }
 
 finish();
