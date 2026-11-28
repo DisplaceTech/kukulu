@@ -40,7 +40,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-05 A stage offered again with nothing done halts the flight
 - [x] P3-06 Stage prompts name the skill file
 - [x] P3-07 .kukulu-scratch/ for the commit message
-- [~] P3-08 A plan with no constraint rules is refused
+- [x] P3-08 A plan with no constraint rules is refused
 - [ ] P3-09 policies.holdUnclassified and the hold before summarize
 - [ ] P3-10 Phase 3 end: push and record the manual checks
 - [ ] P4-01 rolesUsage takes a rule, and the manifest names it
@@ -219,3 +219,7 @@ skillSentence(skill) names the absolute SKILL.md path; inserted after the first 
 ### P3-07 — 568ba45
 
 ensureMetricsExcluded also adds .kukulu-scratch/ (called by run_start and next). implement skill step 6 now names .kukulu-scratch/commit-<ID>.txt with git commit -F, not -m and not standard input; no /tmp or "scratch space". Docs: operations (leaves behind, troubleshooting row), mcp-tools (next, run_start). Note for this very run: I have been committing with a message file in the session scratchpad (the old rule); P3-07 only changes it for future flights.
+
+### P3-08 — f5c2377
+
+validatePlanTexts adds a constraints problem (exact text) when the parsed config has no or an empty constraints array and PLAN.md's first ## Decisions section has no line (optional hyphen bullet) starting No constraints: plus text. The harness's plan already has a ## Decisions section holding "- none", so tests swap that line. ONE_RULE exported by test/harness.mjs; tests changed: state (4 plannedRepo calls), implement (3), sandbox (2). plan-build skill sentence, mcp-tools check row, operations Constraints sentence.
