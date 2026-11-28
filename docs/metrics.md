@@ -32,7 +32,7 @@ This page covers the usage record (what one agent's use of models looks like onc
 | `agent` | string | The agent type | the record is the controller's |
 | `role` | string | `planner`, `implementer`, `reviewer`, `summarizer` or `controller` | never |
 | `stage` | string | The pipeline stage at the time of the hook | no state is on disk |
-| `round` | integer | The review round at the time of the hook | no state is on disk |
+| `round` | integer | The number of fix rounds finished when the open stage began, so the first review is round 0 | no stage is open, or no state is on disk |
 | `models` | object | Per model the endpoint reported: `requests`, `input`, `output`, `cacheRead`, `cacheWrite` | never (may be empty) |
 | `first`, `last` | string | Timestamps of the first and last counted request | no request was counted |
 | `activeMs` | integer | Time spent waiting on a model, excluding tool execution | the transcript has no timestamps |
@@ -49,7 +49,7 @@ An `assistant` row with `message.usage` is a request, and each `requestId` count
 
 `activeMs` is the time spent waiting on a model. The conversation rows are the `user` and `assistant` rows that have a timestamp, in file order. For each counted request, the time is the timestamp of the request's last conversation row minus the timestamp of the conversation row just before its first row. That includes prefill, decode and the network, and excludes tool execution. A request with no conversation row before it adds nothing, and `activeMs` is `null` when no request was timed.
 
-`toolCalls` counts `tool_use` items, `toolErrors` counts `tool_result` items with `is_error` true, and `cost` is the sum of the counted rows' reported cost when every counted row has one. `stage` and `round` come from `.kukulu/state.json` at the time of the hook.
+`toolCalls` counts `tool_use` items, `toolErrors` counts `tool_result` items with `is_error` true, and `cost` is the sum of the counted rows' reported cost when every counted row has one. `stage` and `round` both come from the open span of `.kukulu/state.json`'s timeline at the time of the hook (its last record when that is a `start`), so a review that requested changes keeps its own round and not the next one's; with no open span both are `null`.
 
 ## Where usage is recorded
 

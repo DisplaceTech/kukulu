@@ -90,14 +90,18 @@ async function record(logPath, fields) {
   return cr.appendEntry(logPath, fields);
 }
 
-/** Stage and round from `.kukulu/state.json`, as the usage record wants them: null when the file cannot say. */
+/**
+ * Stage and round from `.kukulu/state.json`, as the usage record wants them: both from the open span of the timeline
+ * (its last record when that is a start), so a review that requested changes keeps its own round and not the next one's.
+ * Null when no span is open or the file cannot say.
+ */
 function stageAndRound() {
   try {
     const st = JSON.parse(fs.readFileSync(path.join(root, ".kukulu", "state.json"), "utf8"));
-    const round = Number.isInteger(st?.round) ? st.round : null;
     const spans = Array.isArray(st?.timeline) ? st.timeline.filter((r) => r && (r.event === "start" || r.event === "end")) : [];
     const last = spans.at(-1);
-    return { stage: last?.event === "start" && typeof last.stage === "string" ? last.stage : null, round };
+    if (last?.event !== "start") return { stage: null, round: null };
+    return { stage: typeof last.stage === "string" ? last.stage : null, round: Number.isInteger(last.round) ? last.round : null };
   } catch {
     return { stage: null, round: null };
   }

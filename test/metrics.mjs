@@ -173,6 +173,20 @@ const withTranscript = (text) => {
 }
 ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source holds no macron letter");
 
+{
+  const spanRepo = (stateRound, timeline) => {
+    const repo = cleanroomRepo();
+    setState(repo, { cleanroom: { genesis: "a".repeat(64) }, round: stateRound, timeline });
+    return repo;
+  };
+  const d = stop(spanRepo(1, [{ event: "start", stage: "review", round: 0 }]), { agent_type: "kukulu-reviewer" });
+  eq(d.stage + "|" + d.round, "review|0", "a reviewer stop after a CHANGES REQUESTED submission carries the span's round, not the state's");
+  const approved = stop(spanRepo(2, [{ event: "end", stage: "implement", round: 1 }, { event: "start", stage: "review", round: 2 }]), { agent_type: "kukulu-reviewer" });
+  eq(approved.round, 2, "an approving review carries the span's round");
+  const closed = stop(spanRepo(1, [{ event: "start", stage: "review", round: 1 }, { event: "end", stage: "review", round: 1 }]));
+  eq(closed.stage + "|" + closed.round, "null|null", "no open span gives stage null and round null");
+}
+
 // ---------------------------------------------------------------- general mode (P0-03)
 
 {
