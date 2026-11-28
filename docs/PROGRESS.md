@@ -47,7 +47,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-02 One supersede rule in the metrics, and usage.superseded
 - [x] P4-03 A zero-token model entry is not a request
 - [x] P4-04 usage.unread
-- [~] P4-05 A cost is called an estimate, and the comparison's header lines
+- [x] P4-05 A cost is called an estimate, and the comparison's header lines
 - [ ] P4-06 Cache, tool-call and API-error rows
 - [ ] P4-07 tree.commits counts the commit that carries the file
 - [ ] P4-08 kukulu_plan_commit dryRun
@@ -252,3 +252,7 @@ rolesAndTotals skips a models entry whose four token counts are all 0 (no reques
 ### P4-04 — d320906
 
 buildMetrics usage.unread {unparsed, error, invalid, unattributed}; usageFromChain returns unattributed; metricsInputs passes unparsed for usage.jsonl; compareMetrics header.<side>.unread (sum, or "not recorded"); compare-flights prints the floor line and the not-recorded line after the header lines. Fixtures regenerated and checked (only the two new lines and header.unread changed). Docs updated.
+
+### P4-05 — b2675de
+
+buildMetrics rates {asOf: RATES_AS_OF} after harness; compareMetrics header gains rates {a,b} and sameModel {a,b}; compare-flights prints the cost line above Roles and the same-model lines after the unread lines. Reworded every forbidden word (priceModels comment, docs/metrics.md time spent waiting sentences including those added by P1-04); cost-is-an-estimate is active and clean. Fixtures regenerated and checked (only the added lines and header keys changed). local-runners.md needed no change.
