@@ -21,7 +21,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-03 General-mode usage after an archive
 - [x] P1-04 toolMs and longestToolMs in the usage record
 - [x] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
-- [ ] P1-06 Mutant counters
+- [x] P1-06 Mutant counters
 - [ ] P1-07 kukulu_review_submit refuses a submission that hides survivors
 - [ ] P1-08 kukulu_next rewrites the archived metrics after the summarizer
 - [ ] P1-09 Phase 1 end: push and record the manual check
@@ -137,3 +137,7 @@ USAGE_KEYS now seventeen; LEGACY_USAGE_KEYS (fifteen) accepted when neither new 
 ### P1-05 — e72eadb
 
 buildMetrics: roles gain stageSeconds, toolSeconds, longestToolSeconds, otherSeconds (sumOf now counts numbers only, so 0.9.0 records read as absent). compareMetrics USAGE_ROWS gain four rows labelled stage seconds, tool wait, longest tool wait, other; absent field prints not recorded, null prints n/a. Fixtures: tool-wait.inputs.json (new), v0-8-0.expected.json (+4 nulls per role), compare.expected.txt/json and compare-trees.expected.txt (verified: 20 added rows, all not recorded). Next tasks that touch compare output must keep the 17/21 column padding (a-column is now 12 wide because of 'not recorded'). Hook note: pre-commit end-of-file fixer trims a doubled trailing newline when appending before finish().
+
+### P1-06 — c846158
+
+COUNTER_START gains mutantsRun/mutantsSurvived; countMutant(survived) bumps both counters and saves state.review {round: state.round+1, counts} uncommitted, called just before kukulu_mutate returns (countersNote on failure). buildMetrics friction and compare friction rows (mutantsRun, mutantsSurvived after verifyFailures, not recorded when the key is absent). Fixtures updated and checked. Interpretation: review.mjs mutationRepo excludes .kukulu/state.json; state.mjs counters assertion lists the new counters. Full suite was green apart from state.mjs which is fixed; docs updated.
