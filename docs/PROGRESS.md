@@ -12,7 +12,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-05 The entry script waits for the ready file
 - [x] P0-06 Measure the genesis step against GENESIS_WAIT_MS
 - [x] P0-07 Nothing is appended before the genesis
-- [ ] P0-08 Credentials reach the engine by name
+- [x] P0-08 Credentials reach the engine by name
 - [ ] P0-09 stop --remove-home, and the integration step leaves no volume
 - [ ] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
 - [ ] P0-11 Phase 0 end: push and record the manual checks
@@ -97,3 +97,7 @@ Measurement: before 60000 ms; after slowest run 545 ms (--genesis alone 137/157/
 ### P0-07 — 7e8dc44
 
 Added hasGenesis (reads only the first line), appendAfterGenesis (the only appendEntry call), makeDecide (exported; memoizes a seen genesis; returns the no-genesis refusal with body and record:false). startProxy refusals accept verdict.body and verdict.record:false. Log socket and proxy record append through appendAfterGenesis. Existing log-socket tests seed a genesis via seedGenesis(logPath) and their entry counts shifted by one. 13 new assertions. Constraint sandbox-append-after-genesis is now active and passes.
+
+### P0-08 — 21a2629
+
+planFor gains credentials (CREDENTIAL_ENV filtered by set); containerArgs pushes -e NAME after the fixed -e NAME=value loop. Existing credential-order test now expects bare names. Four new assertions plus a calls.log check through sandboxMain. Constraint sandbox-credentials-by-name active and green.
