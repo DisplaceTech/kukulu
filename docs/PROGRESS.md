@@ -62,7 +62,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-04 docs/metrics.md and docs/cleanroom.md
 - [x] P5-05 docs/operations.md and README.md
 - [x] P5-06 The 0.9.0 corrections
-- [~] P5-07 The external links
+- [x] P5-07 The external links
 - [ ] P5-08 Release 0.9.1
 - [ ] P5-09 Phase 5 end: push and record the manual checks
 
@@ -326,3 +326,7 @@ Appendix B, searched across the eight files; no document changed (empty commit):
 12 six constraints: no live document says three
 13 controller cost from model names: already correct
 14 summarizer in general mode after archive: already correct (closeArchivedSpan paragraph)
+
+### P5-07 — 1293766
+
+23 distinct URLs fetched once each on 2026-11-28, all 200, none not checked; table in docs/spikes/P5-07.md. Corrected: routing.md plugin-subagent quote now cites the sub-agents page (it moved off plugins-reference); the vLLM row now says what the forum topic says (the v0.23.0 fix is only a related topic's title); the claude-code-router release sentence names v3.1.6 (found 2026-11-28) beside v3.1.1; llama-swap sentence links its example config. No cited fact replaced from memory.
