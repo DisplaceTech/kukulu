@@ -48,6 +48,7 @@ All notable changes to this plugin. Format follows
 
 ### Fixed
 
+- `kukulu_pr_finalize` reads `## 0.1.0` and `## v0.1.0` changelog headings, and says how to answer when a changelog has no entry it can read (C-11).
 - A merged or closed pull request on the branch is no longer taken for the flight's own: `kukulu_run_finish` opens a new draft and `kukulu_pr_finalize` refuses (C-10).
 - A committed `METRICS.json`'s `tree.commits` counts the commit that carries it; `kukulu_status` reports `commits` (C-06).
 - A request the runner refused, recorded with no tokens, is no longer counted as a request (C-02).

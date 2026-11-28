@@ -40,4 +40,6 @@ Print a final message starting with `FLIGHT COMPLETE`, then the merge line, then
 - otherwise `READY` when `ready` is true;
 - otherwise `PR UNCHANGED: <merge>`.
 
+If `kukulu_pr_finalize({})` is refused because the changelog has no entry heading it can read, call it again with `breaking` set from the Breaking call.
+
 Add the PR's url and state, or that there is none. Do not merge.

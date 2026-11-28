@@ -1217,6 +1217,30 @@ eq((await finalizeWithChangelog(changelog(BREAKING_ENTRY), { breaking: true })).
 }
 eq((await finalizeWithChangelog(changelog("## [Unreleased]\n\n### Breaking changes\n\n- y\n\n" + PLAIN_ENTRY), {})).res.breaking, true, "[Unreleased] counts as the newest entry when it is first");
 
+// Entries headed without brackets are read too (P4-11, C-11).
+for (const [label, heading] of [["## 0.1.0", "## 0.1.0"], ["## v0.1.0", "## v0.1.0"], ["## [0.1.0]", "## [0.1.0]"], ["## Unreleased", "## Unreleased"]]) {
+  const { res } = await finalizeWithChangelog(changelog(`${heading}\n\n### Changed\n\n- x\n\n### Breaking changes\n\n- y\n`), {});
+  eq(res.breaking + "|" + res.breakingSource, "true|changelog", `a changelog headed ${label} gives a verdict with {}${heading === "## [0.1.0]" ? ", as before" : ""}`);
+}
+{
+  const { res } = await finalizeWithChangelog(changelog("## Unreleased\n\n### Breaking changes\n\n- y\n\n## 0.1.0\n\n### Added\n\n- z\n"), {});
+  eq(res.breaking, true, "## Unreleased is read as the newest entry when it is first");
+}
+{
+  const unreadable = changelog("Some notes\n\n## Notes\n\n- nothing numbered\n");
+  const { repo, opts } = finalizeRepo({ signed: true });
+  writeFile(repo, "CHANGELOG.md", unreadable);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "docs: changelog"]);
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  await withServer(repo, async ({ call }) => {
+    isError(await call("kukulu_pr_finalize", {}), /^CHANGELOG\.md has no entry heading kukulu_pr_finalize can read \(## \[x\.y\.z\] or ## x\.y\.z\), so it cannot decide whether this flight is breaking\. Call kukulu_pr_finalize again with breaking: true or false, from SUMMARY\.md's Breaking call$/, "a changelog with no entry heading and no breaking is refused with the text");
+    eq(git(repo, ["rev-parse", "HEAD"]), head, "...writing nothing");
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    eq(r.breaking + "|" + r.breakingSource, "false|caller", "the same changelog with breaking: false finalizes");
+  }, opts);
+}
+
 // ---------------------------------------------------------------- finalize waits only when signatures are expected (B-03)
 
 for (const [label, policies, stateExtra, wantSignatures, wantAwait] of [
