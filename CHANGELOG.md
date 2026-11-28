@@ -4,6 +4,21 @@ All notable changes to this plugin. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
+
+### Changed
+
+- A clean-room flight whose genesis was written by 0.9.0 fails gate check 3 on 0.9.1, because `scripts/cleanroom-log.mjs` and `mcp/cleanroom.mjs` change; finish or archive it before updating. General-mode flights are not affected.
+- Run `kukulu_agents_sync` after updating: a generated agent file now names the served id (A-04).
+
+### Fixed
+
+- A 0.9.0 attestation bundle is kept as a test fixture and verifies unchanged on 0.9.1.
+
 ## [0.9.0] — 2026-11-14
 
 ### Added
