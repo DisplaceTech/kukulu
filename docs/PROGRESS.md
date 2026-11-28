@@ -34,7 +34,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-07 A runner's effort level
 - [x] P2-08 Phase 2 end: push and record the manual checks
 - [x] P3-01 permissions in the global file
-- [ ] P3-02 kukulu_agents_sync writes the allow list and the mode
+- [~] P3-02 kukulu_agents_sync writes the allow list and the mode
 - [ ] P3-03 The headless ceiling
 - [ ] P3-04 A repeated call is refused and halts the flight
 - [ ] P3-05 A stage offered again with nothing done halts the flight

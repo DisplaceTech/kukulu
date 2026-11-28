@@ -21,6 +21,7 @@ All notable changes to this plugin. Format follows
 - `session` in `kukulu_config_show` and `kukulu_agents_sync`: the base URL's host, the model aliases and notes on what the session leaves unmapped (A-05).
 - `runners.<name>.effort`: an effort level for the generated agent files of the roles on a non-Anthropic runner (A-06).
 - `permissions` (a permission mode and an allow list) in the global file and its profiles, validated and resolved, and refused in `docs/kukulu.json` (U-01).
+- `kukulu_agents_sync` writes the plugin-root read rule, the configured allow rules and `defaultMode` into `.claude/settings.local.json`, and removes only what it wrote (U-01).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

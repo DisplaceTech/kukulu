@@ -1885,6 +1885,77 @@ function gitPath(name) {
  * routing, not the project's, and excluding them this way needs no commit
  * on the base branch before a run can start).
  */
+/**
+ * Write what an unattended flight needs into .claude/settings.local.json and remember what this tool wrote in
+ * .claude/kukulu-permissions.json (SPEC U-01): the plugin-root read rule, the configured allow rules and `defaultMode`.
+ * Only what the record says a sync wrote is ever removed or changed; every other key and entry of the file is kept.
+ * Returns `{ allowAdded, allowRemoved, defaultMode, env }`, or null when the settings file is not valid JSON (it is
+ * never overwritten and the record is not touched). The config has been resolved and validated before this runs.
+ */
+function syncSettings(r) {
+  const local = readJsonLenient(P.settingsLocal);
+  if (!local.ok) return null;
+  const recordFile = path.join(path.dirname(P.settingsLocal), "kukulu-permissions.json");
+  let record = { allow: [], defaultMode: null };
+  try {
+    const raw = JSON.parse(read(recordFile));
+    if (raw && typeof raw === "object") record = { allow: Array.isArray(raw.allow) ? raw.allow.filter((x) => typeof x === "string") : [], defaultMode: typeof raw.defaultMode === "string" ? raw.defaultMode : null };
+  } catch {
+    // no record, or one that cannot be read: nothing is recorded as ours
+  }
+  const data = { ...local.data };
+  const perms = { ...(data.permissions && typeof data.permissions === "object" && !Array.isArray(data.permissions) ? data.permissions : {}) };
+  const current = Array.isArray(perms.allow) ? [...perms.allow] : [];
+  const desired = [`Read(/${PLUGIN_ROOT}/**)`, ...r.permissions.allow];
+
+  const allowAdded = [];
+  const allowRemoved = [];
+  let allow = current;
+  for (const rule of record.allow) {
+    if (!desired.includes(rule) && allow.includes(rule)) {
+      allow = allow.filter((x) => x !== rule);
+      allowRemoved.push(rule);
+    }
+  }
+  const recordedNow = record.allow.filter((rule) => desired.includes(rule) && allow.includes(rule));
+  for (const rule of desired) {
+    if (allow.includes(rule)) continue;
+    allow = [...allow, rule];
+    allowAdded.push(rule);
+    recordedNow.push(rule);
+  }
+
+  let defaultMode = "unchanged";
+  let recordedMode = record.defaultMode;
+  const fileMode = typeof perms.defaultMode === "string" ? perms.defaultMode : undefined;
+  const oursStill = fileMode !== undefined && fileMode === record.defaultMode;
+  if (record.defaultMode !== null && !oursStill) recordedMode = null; // the operator changed it (or removed it): leave it, forget it
+  if (r.permissions.mode !== null) {
+    if (fileMode === undefined || oursStill) {
+      if (fileMode !== r.permissions.mode) {
+        perms.defaultMode = r.permissions.mode;
+        defaultMode = r.permissions.mode;
+      }
+      recordedMode = r.permissions.mode;
+    }
+  } else if (oursStill) {
+    delete perms.defaultMode;
+    defaultMode = "removed";
+    recordedMode = null;
+  }
+
+  const changedAllow = allowAdded.length > 0 || allowRemoved.length > 0;
+  if (changedAllow || defaultMode !== "unchanged") {
+    perms.allow = allow;
+    data.permissions = perms;
+    write(P.settingsLocal, `${JSON.stringify(data, null, 2)}\n`);
+  }
+  const next = { allow: recordedNow, defaultMode: recordedMode };
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  if (!exists(recordFile) ? recordedNow.length > 0 || recordedMode !== null : read(recordFile) !== text) write(recordFile, text);
+  return { allowAdded, allowRemoved, defaultMode, env: null };
+}
+
 function agentsSync() {
   const r = resolveRouting();
   const dirExistedBefore = exists(P.agentsDir);
@@ -1912,6 +1983,7 @@ function agentsSync() {
   const restartRequired = agentsDirCreatedThisProcess && changed.some((role) => agentToolModel(r.roles[role].model) === null);
 
   const permissions = ensureMcpAllowRule();
+  const settings = syncSettings(r);
 
   let excludeResult;
   if (gitFacts().inRepo) {
@@ -1921,7 +1993,8 @@ function agentsSync() {
     // encodes a person's own permission grant, not the project's.
     const addedAgents = ensureLineInFile(gitPath("info/exclude"), ".claude/agents/kukulu-*.md");
     const addedSettings = ensureLineInFile(gitPath("info/exclude"), ".claude/settings.local.json");
-    excludeResult = addedAgents || addedSettings ? "added" : "present";
+    const addedRecord = ensureLineInFile(gitPath("info/exclude"), ".claude/kukulu-permissions.json");
+    excludeResult = addedAgents || addedSettings || addedRecord ? "added" : "present";
   } else {
     excludeResult = "skipped: not a git repository";
   }
@@ -1929,6 +2002,7 @@ function agentsSync() {
   return {
     dir: rel(P.agentsDir),
     permissions,
+    settings,
     globalConfig: r.globalPresent ? r.globalPath : "none",
     globalConfigPath: r.globalPath,
     profile: r.profile,
@@ -6154,7 +6228,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_agents_sync",
-    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), without which a subagent's first kukulu_status call is denied under any permission mode.",
+    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), plus the plugin-root read rule, the configured permissions.allow rules and permissions.defaultMode (`settings` in the result: allowAdded, allowRemoved, defaultMode, env); it records what it wrote in .claude/kukulu-permissions.json and removes only that, without which a subagent's first kukulu_status call is denied under any permission mode.",
     inputSchema: S({}),
     fn: agentsSync,
   },

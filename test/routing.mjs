@@ -383,6 +383,82 @@ for (const [value, got, label] of [
   });
 }
 
+// ---------------------------------------------------------------- the sync writes the allow list and the mode (P3-02)
+
+{
+  const READ = `Read(/${ROOT}/**)`;
+  const SETTINGS = ".claude/settings.local.json";
+  const RECORD = ".claude/kukulu-permissions.json";
+  const syncWith = async (repo, permissions) => {
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call("kukulu_agents_sync"); }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), permissions === undefined ? {} : { permissions }) } });
+    return out;
+  };
+  const settingsOf = (repo) => JSON.parse(readFile(repo, SETTINGS));
+
+  {
+    const repo = plannedRepo();
+    const first = await syncWith(repo, undefined);
+    eq(settingsOf(repo).permissions.allow.filter((x) => x === READ).length + "|" + first.settings.allowAdded.join(","), `1|${READ}`, "a sync writes the plugin-root Read rule once");
+    const second = await syncWith(repo, undefined);
+    eq(settingsOf(repo).permissions.allow.filter((x) => x === READ).length + "|" + second.settings.allowAdded.length, "1|0", "...a second sync adds no second entry and reports no allowAdded");
+    ok(READ.startsWith("Read(//"), "(the rule's absolute path begins with a second slash)");
+  }
+  {
+    const repo = plannedRepo();
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(npm test *)"] });
+    const f = settingsOf(repo);
+    eq(f.permissions.defaultMode + "|" + f.permissions.allow.includes("Bash(npm test *)"), "dontAsk|true", "the configured rules and mode are written");
+    eq(JSON.stringify(r.settings), JSON.stringify({ allowAdded: [READ, "Bash(npm test *)"], allowRemoved: [], defaultMode: "dontAsk", env: null }), "...and reported in settings");
+    eq(JSON.stringify(JSON.parse(readFile(repo, RECORD))), JSON.stringify({ allow: [READ, "Bash(npm test *)"], defaultMode: "dontAsk" }), "the record file lists what was added");
+    ok(readFile(repo, ".git/info/exclude").split("\n").includes(RECORD) && git(repo, ["status", "--porcelain"]) === "", "the record file is excluded from git");
+    const dropped = await syncWith(repo, {});
+    eq(JSON.stringify(dropped.settings.allowRemoved) + "|" + dropped.settings.defaultMode + "|" + settingsOf(repo).permissions.allow.includes("Bash(npm test *)") + "|" + ("defaultMode" in settingsOf(repo).permissions), '["Bash(npm test *)"]|removed|false|false', "a rule removed from the config is removed from the file and reported in allowRemoved, and a mode no longer configured is removed and reported removed");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, JSON.stringify({ permissions: { allow: ["Bash(make *)"], defaultMode: "plan" } }));
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(make *)"] });
+    eq(r.settings.defaultMode + "|" + settingsOf(repo).permissions.defaultMode + "|" + r.settings.allowAdded.includes("Bash(make *)"), "unchanged|plan|false", "an operator's own defaultMode is left alone and reported unchanged");
+    eq(JSON.parse(readFile(repo, RECORD)).allow.includes("Bash(make *)") + "|" + JSON.parse(readFile(repo, RECORD)).defaultMode, "false|null", "...and neither it nor an operator's own rule is recorded");
+    await syncWith(repo, {});
+    eq(settingsOf(repo).permissions.allow.includes("Bash(make *)") + "|" + settingsOf(repo).permissions.defaultMode, "true|plan", "an operator's own rule is left alone after the config drops it");
+  }
+  {
+    const repo = plannedRepo();
+    await syncWith(repo, { mode: "dontAsk" });
+    writeFile(repo, SETTINGS, JSON.stringify({ ...settingsOf(repo), permissions: { ...settingsOf(repo).permissions, defaultMode: "default" } }));
+    const r = await syncWith(repo, { mode: "acceptEdits" });
+    eq(r.settings.defaultMode + "|" + settingsOf(repo).permissions.defaultMode + "|" + JSON.parse(readFile(repo, RECORD)).defaultMode, "unchanged|default|null", "a defaultMode the operator changed after a sync is left alone");
+  }
+  {
+    const repo = plannedRepo();
+    await syncWith(repo, { allow: ["Bash(make *)"] });
+    const before = readFile(repo, SETTINGS);
+    const recordBefore = readFile(repo, RECORD);
+    await withServer(repo, async ({ call }) => {
+      isError(await call("kukulu_agents_sync"), /permissions\.mode "auto" is not written/, "(setup) a refused sync");
+    }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { permissions: { mode: "auto", allow: ["Bash(other *)"] } }) } });
+    eq(readFile(repo, SETTINGS) === before && readFile(repo, RECORD) === recordBefore, true, "a refused sync leaves settings.local.json byte-identical and the record unwritten");
+    const fresh = plannedRepo();
+    await withServer(fresh, async ({ call }) => { isError(await call("kukulu_agents_sync"), /permissions\.mode "auto" is not written/); }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { permissions: { mode: "auto" } }) } });
+    ok(!hasFile(fresh, RECORD) && !hasFile(fresh, SETTINGS), "...and writes no record or settings file");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, "{ not json");
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(make *)"] });
+    eq(r.permissions.startsWith("failed:") + "|" + r.settings + "|" + readFile(repo, SETTINGS) + "|" + hasFile(repo, RECORD), "true|null|{ not json|false", "an invalid settings.local.json is never overwritten, permissions starts failed: and settings is null");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, JSON.stringify({ theme: "dark", env: { KEEP: "1" }, permissions: { deny: ["Read(.env)"], allow: ["Bash(x *)"] } }));
+    await syncWith(repo, { mode: "acceptEdits", allow: ["Bash(y *)"] });
+    const f = settingsOf(repo);
+    eq(f.theme + "|" + JSON.stringify(f.env) + "|" + JSON.stringify(f.permissions.deny) + "|" + f.permissions.allow.slice(0, 1), 'dark|{"KEEP":"1"}|["Read(.env)"]|Bash(x *)', "every other key of the settings file survives a sync");
+  }
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {
@@ -392,15 +468,15 @@ for (const [value, got, label] of [
     const r = await call("kukulu_agents_sync");
     eq(r.permissions, "added", "the first sync adds the allow rule");
     const settings = JSON.parse(readFile(repo, ".claude/settings.local.json"));
-    eq(settings.permissions.allow.join(","), "mcp__plugin_kukulu_kukulu", "settings.local.json carries exactly the one rule");
+    eq(settings.permissions.allow.join(","), `mcp__plugin_kukulu_kukulu,Read(/${ROOT}/**)`, "settings.local.json carries the MCP rule and the plugin-root read rule");
     eq((await call("kukulu_config_show")).permissionRule, "present", "config_show now reports it present");
 
     const r2 = await call("kukulu_agents_sync");
     eq(r2.permissions, "present", "a second sync reports the rule already present and writes nothing new");
     eq(
       JSON.parse(readFile(repo, ".claude/settings.local.json")).permissions.allow.length,
-      1,
-      "the rule is not duplicated",
+      2,
+      "neither rule is duplicated",
     );
   });
 }
@@ -418,7 +494,7 @@ for (const [value, got, label] of [
     eq(r.permissions, "added", "the rule is added alongside what was already there");
     const settings = JSON.parse(readFile(repo, ".claude/settings.local.json"));
     eq(settings.theme, "dark", "an unrelated top-level key survives");
-    eq(settings.permissions.allow.join(","), "Bash(npm test),mcp__plugin_kukulu_kukulu", "an existing allow entry survives, and the rule is appended");
+    eq(settings.permissions.allow.join(","), `Bash(npm test),mcp__plugin_kukulu_kukulu,Read(/${ROOT}/**)`, "an existing allow entry survives, and the rules are appended");
     eq(settings.permissions.deny.join(","), "Bash(rm -rf /)", "an existing deny list survives untouched");
   });
 }
@@ -433,7 +509,7 @@ for (const [value, got, label] of [
     eq((await call("kukulu_config_show")).permissionRule, "present", "config_show honours the committed settings.json too");
     const r = await call("kukulu_agents_sync");
     eq(r.permissions, "present", "sync reports present and writes nothing");
-    ok(!hasFile(repo, ".claude/settings.local.json"), "no local settings file is created when the committed one already covers it");
+    ok(!hasFile(repo, ".claude/settings.local.json") || !JSON.parse(readFile(repo, ".claude/settings.local.json")).permissions.allow.includes("mcp__plugin_kukulu_kukulu"), "the MCP rule is not written to a local settings file when the committed one already covers it");
   });
 }
 
