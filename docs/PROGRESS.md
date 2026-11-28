@@ -62,7 +62,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-04 docs/metrics.md and docs/cleanroom.md
 - [x] P5-05 docs/operations.md and README.md
 - [x] P5-06 The 0.9.0 corrections
-- [ ] P5-07 The external links
+- [~] P5-07 The external links
 - [ ] P5-08 Release 0.9.1
 - [ ] P5-09 Phase 5 end: push and record the manual checks
 

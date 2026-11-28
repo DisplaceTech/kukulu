@@ -27,7 +27,7 @@ A role's model string is `spark/qwen38-27b`; the runner is asked for `qwen38-27b
 
 ## Resident and swapping layouts
 
-Two models that fit on the host together can both stay resident, and then there is nothing to swap. Two that cannot be resident together need a model-swapping proxy on the inference host, so that a request for the other model unloads this one first. llama-swap is one: it serves the Anthropic endpoint `v1/messages`, lists models at `v1/models`, and a group's `swap`, `exclusive` and `persistent` fields decide what stays loaded ([llama-swap](https://github.com/mostlygeek/llama-swap), release v272). `templates/runners/llama-swap.example.yaml` is a commented example with a resident group and a swapping group for the `spark` profile's two stage models, and it says which release it was checked against.
+Two models that fit on the host together can both stay resident, and then there is nothing to swap. Two that cannot be resident together need a model-swapping proxy on the inference host, so that a request for the other model unloads this one first. llama-swap is one: it serves the Anthropic endpoint `v1/messages`, lists models at `v1/models`, and a group's `swap`, `exclusive` and `persistent` fields decide what stays loaded ([llama-swap](https://github.com/mostlygeek/llama-swap), release v272; the fields are described in its [example configuration](https://github.com/mostlygeek/llama-swap/blob/main/docs/config.example.yaml)). `templates/runners/llama-swap.example.yaml` is a commented example with a resident group and a swapping group for the `spark` profile's two stage models, and it says which release it was checked against.
 
 ### One model for everything
 
@@ -138,7 +138,7 @@ Each of these was seen once, on one machine, on 2026-11-26 or 27.
 | `llama-server` | build 8245 | 2026-11-26 | Tried. A hand-written tool call worked. A Claude Code 2.1.332 tool loop worked with the patched template and failed without it |
 | `llama-server` | 1.1.0-dev, commit `ed2153e` | 2026-11-26 | Tried, with a second model: a tool loop worked with the same patch and the effort level set |
 | llama-swap in front of `llama-server` build 8245 | v272 | 2026-11-27 | Tried. Three models, one resident and two swapping; one-shot tool loops worked on all three; a flight planned and implemented on it |
-| vLLM | v0.20.1 and NVIDIA 25.11 on hand | 2026-11-26 | Not tried. [Reported](https://forums.developer.nvidia.com/t/claude-code-vllm-on-nvcr-io-nvidia-vllm/374787): older builds reject fields current Claude Code sends, with a fix mentioned for v0.23.0 |
+| vLLM | v0.20.1 and NVIDIA 25.11 on hand | 2026-11-26 | Not tried. [Reported](https://forums.developer.nvidia.com/t/claude-code-vllm-on-nvcr-io-nvidia-vllm/374787) (read 2026-11-28): some Claude Code requests are not accepted by certain versions of vLLM's Anthropic-compatible endpoint, which expects message roles of only user or assistant and rejects fields such as `context_management`; a topic listed beside it is titled "Claude Code >= 2.1.154 Compatibility Issue Fixed in vLLM v0.23.0", not opened |
 
 Ollama has no row, because no version was tried. [Its documentation](https://docs.ollama.com/integrations/claude-code) says it supports Claude Code and recommends a context of 64K or larger.
 
