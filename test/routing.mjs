@@ -992,4 +992,100 @@ for (const [value, got, label] of [
   }
 }
 
+// ---------------------------------------------------------------- scripts/runner-probe.mjs --shape (P2-01)
+
+{
+  const PROBE = path.join(ROOT, "scripts", "runner-probe.mjs");
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const { SHAPE_MAX_TOKENS, HARNESS_SHAPE } = await import("../scripts/runner-probe.mjs");
+  const run = (args, env = {}) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [PROBE, ...args], { env: { PATH: process.env.PATH, ...env } });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => { stdout += d; });
+    p.stderr.on("data", (d) => { stderr += d; });
+    p.on("close", (status) => resolve({ status, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return null; } })() }));
+  });
+  const serve = async (handler) => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => { body += d; });
+      req.on("end", () => { seen.push({ method: req.method, url: req.url, headers: req.headers, body }); handler(req, res, body); });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+  };
+  const reply = (res, status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+  const codeOf = (body) => /The code is ([0-9a-f]+)\./.exec(JSON.parse(body).messages[1].content[0].text)?.[1];
+  const FIXTURES = path.join(ROOT, "test", "fixtures", "runners");
+
+  // answers by the first path segment of the model name the test asks for
+  const fake = await serve((req, res, body) => {
+    const m = JSON.parse(body).model;
+    const code = codeOf(body);
+    if (m === "returns") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code } }] });
+    else if (m === "other") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code: "00000000" } }] });
+    else if (m === "nocode") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: {} }] });
+    else if (m === "text") reply(res, 200, { model: "served-x", stop_reason: "end_turn", content: [{ type: "text", text: "hello" }] });
+    else if (m === "cut") reply(res, 200, { model: "served-x", stop_reason: "max_tokens", content: [{ type: "text", text: "..." }] });
+    else if (m === "plain") { res.writeHead(200); res.end("not json"); }
+    else if (m === "template") { res.writeHead(400, { "content-type": "application/json" }); res.end(fs.readFileSync(path.join(FIXTURES, "template-error-400.json"), "utf8")); }
+    else if (m === "unknown") { res.writeHead(404, { "content-type": "application/json" }); res.end(fs.readFileSync(path.join(FIXTURES, "unknown-model-404.json"), "utf8")); }
+    else if (m === "echo") { res.writeHead(401); res.end(`bad key ${req.headers["x-api-key"]} / ${req.headers.authorization}`); }
+    else reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code } }] });
+  });
+  try {
+    const first = await run(["--endpoint", fake.url, "--shape", "returns"]);
+    const sent = JSON.parse(fake.seen[0].body);
+    eq(typeof sent.system + "|" + sent.messages.map((m) => m.role).join(",") + "|" + sent.messages.every((m) => Array.isArray(m.content) && m.content.length === 1 && m.content[0].type === "text") + "|" + sent.tools.length, "string|user,system|true|1", "the shape request has a string system, the two messages in order with those roles and list content, and exactly one tool");
+    eq(fake.seen[0].method + "|" + fake.seen[0].url + "|" + fake.seen[0].headers["anthropic-version"], "POST|/v1/messages|2023-06-01", "...as POST /v1/messages with the anthropic-version header");
+    eq(sent.max_tokens, SHAPE_MAX_TOKENS, "max_tokens equals the exported SHAPE_MAX_TOKENS");
+    eq(sent.model + "|" + ("tool_choice" in sent), "returns|false", "the model is the served id, and there is no tool_choice");
+    const c1 = codeOf(fake.seen[0].body);
+    await run(["--endpoint", fake.url, "--shape", "returns"]);
+    const c2 = codeOf(fake.seen[1].body);
+    ok(/^[0-9a-f]{8}$/.test(c1) && /^[0-9a-f]{8}$/.test(c2) && c1 !== c2, "the code is eight hex characters and differs between two runs");
+    ok(sent.messages[1].content[0].text.includes(c1) && !JSON.stringify([sent.system, sent.messages[0], sent.tools]).includes(c1), "the code appears only in the later system message");
+    eq(first.json.toolUse + "|" + first.json.delivered, "true|true", "a reply that returns the code gives toolUse true and delivered true");
+    eq(first.json.stop + "|" + first.json.checkedAgainst + "|" + JSON.stringify(first.json.covers) + "|" + first.json.reported + "|" + first.status, `tool_use|${HARNESS_SHAPE.checkedAgainst}|${JSON.stringify(HARNESS_SHAPE.covers)}|served-x|0`, "the success line carries stop, checkedAgainst and covers");
+    eq((await run(["--endpoint", fake.url, "--shape", "other"])).json.delivered, false, "a reply with another code gives delivered false");
+    eq((await run(["--endpoint", fake.url, "--shape", "nocode"])).json.delivered, false, "a tool call with no code gives delivered false");
+    const text = (await run(["--endpoint", fake.url, "--shape", "text"])).json;
+    eq(text.toolUse + "|" + text.delivered + "|" + text.stop, "false|null|end_turn", "a text reply gives toolUse false and delivered null");
+    const cut = (await run(["--endpoint", fake.url, "--shape", "cut"])).json;
+    eq(cut.toolUse + "|" + cut.delivered + "|" + cut.stop, "null|null|max_tokens", "stop_reason max_tokens with no tool block gives toolUse null");
+    const plain = (await run(["--endpoint", fake.url, "--shape", "plain"])).json;
+    eq(plain.ok + "|" + plain.toolUse + "|" + plain.delivered + "|" + plain.stop, "true|false|null|null", "a 2xx body that is not JSON gives toolUse false, delivered null and stop null");
+    const tmpl = await run(["--endpoint", fake.url, "--shape", "template"]);
+    const wording = JSON.parse(fs.readFileSync(path.join(FIXTURES, "template-error-400.json"), "utf8"));
+    eq(tmpl.json.ok + "|" + tmpl.status + "|" + tmpl.json.status, "false|1|400", "the recorded template error gives ok false and exit 1");
+    ok(tmpl.json.error.startsWith("HTTP 400: ") && tmpl.json.error.includes("Unable to generate parser for this template") && tmpl.json.error.includes(wording.error.message.split(" ").slice(0, 4).join(" ")), "...with the error's first words");
+    const unknown = await run(["--endpoint", fake.url, "--shape", "unknown"]);
+    eq(unknown.json.ok + "|" + unknown.json.status + "|" + unknown.status, "false|404|1", "a 404 for an unknown model gives ok false and exit 1");
+    const echoed = await run(["--endpoint", fake.url, "--shape", "echo", "--token-env", "PROBE_TOKEN"], { PROBE_TOKEN: "sekret-456" });
+    const seenToken = fake.seen.at(-1).headers;
+    ok(seenToken["x-api-key"] === "sekret-456" && seenToken.authorization === "Bearer sekret-456" && !echoed.stdout.includes("sekret-456") && echoed.stdout.includes("<redacted>"), "the token reaches the fake in both headers and is absent from the output when the fake echoes it");
+    for (const [name, args] of [
+      ["--shape with no id", ["--endpoint", fake.url, "--shape"]],
+      ["--shape followed by an option", ["--endpoint", fake.url, "--shape", "--timeout-ms", "5"]],
+      ["--shape with --warm", ["--endpoint", fake.url, "--shape", "x", "--warm", "x"]],
+      ["--shape with --models", ["--endpoint", fake.url, "--shape", "x", "--models"]],
+    ]) {
+      const r = await run(args);
+      ok(r.status === 2 && r.stdout === "" && /^usage: node scripts\/runner-probe\.mjs/m.test(r.stderr) && /--shape <served id>/.test(r.stderr), `usage error: ${name} returns 2 with the usage text`);
+    }
+    like((await run(["--endpoint", fake.url, "--shape"])).stderr, /^runner-probe: --shape needs a served model id\n/, "--shape with no id says so");
+  } finally {
+    await fake.close();
+  }
+  if (process.env.KUKULU_RUNNER_IT === "1" && process.env.KUKULU_RUNNER_IT_ENDPOINT) {
+    const list = await run(["--endpoint", process.env.KUKULU_RUNNER_IT_ENDPOINT, "--models"]);
+    const real = await run(["--endpoint", process.env.KUKULU_RUNNER_IT_ENDPOINT, "--shape", list.json?.served?.[0] ?? "unknown"]);
+    console.log(`# shape: toolUse ${real.json?.toolUse}, delivered ${real.json?.delivered}, stop ${real.json?.stop}`);
+    ok(real.json !== null && real.stdout.trim().split("\n").length === 1, "a real runner's --shape prints one JSON line");
+  }
+}
+
 finish();
