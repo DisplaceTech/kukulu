@@ -38,7 +38,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-03 The headless ceiling
 - [x] P3-04 A repeated call is refused and halts the flight
 - [x] P3-05 A stage offered again with nothing done halts the flight
-- [~] P3-06 Stage prompts name the skill file
+- [x] P3-06 Stage prompts name the skill file
 - [ ] P3-07 .kukulu-scratch/ for the commit message
 - [ ] P3-08 A plan with no constraint rules is refused
 - [ ] P3-09 policies.holdUnclassified and the hold before summarize
@@ -211,3 +211,7 @@ REPEAT_LIMIT on its own line with the assumption comment above; noteRepeatableCa
 ### P3-05 — 58441db
 
 next(): for a stage with an agent (not restartRequired), state.offer {stage, round, progress sha256, count}; the third identical offer calls nextDecision(forcedHalt) with the SPEC text, bumps stageReoffers, writes a stage-stalled feedback entry and closes the span in chore: stage end, before any probe. recordTimeline takes extras {offer, halt} and commits an offer-only change as chore: stage <name>. runResume deletes state.offer. STAGE_OFFER_LIMIT on its own line. buildMetrics friction.stageReoffers and the compare row between activateFailures and repeatRefusals; fixtures regenerated and checked. Tests changed: state.mjs (third-call-writes-nothing, tree status, shape different-served-id, counters list), streams.mjs (two calls, not three). Docs: operations (Ten things halt, row, STAGE_OFFER_LIMIT), metrics, mcp-tools, architecture.
+
+### P3-06 — 2c8387a
+
+skillSentence(skill) names the absolute SKILL.md path; inserted after the first sentence of the plan, implement, review and summarize prompts and the stream prompt. Tests in state.mjs and streams.mjs. Full suite ran green apart from the streams import (fixed). mcp-tools and changelog updated.
