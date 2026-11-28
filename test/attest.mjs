@@ -407,6 +407,24 @@ const logLines = (dir) => fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").s
   const throws = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
   eq(throws(() => CR.rolesUsage(b.entries, "max")) + "|" + throws(() => V.rolesUsage(b.entries, "max")), 'unknown usage rule "max"; use sum or last-stop|unknown usage rule "max"; use sum or last-stop', "an unknown rule throws in both copies");
 
+  // the supersede key is session + agent spelling + first; each part alone must keep both stops (worked out by hand: 2 + 5 = 7 requests)
+  const ent = (role, session, first, requests) => ({ kind: "usage", role, session, data: { models: { "m-a": m(requests, 0, 0) }, first, cost: null } });
+  const T0 = "2026-01-01T00:00:00.000Z";
+  const T1 = "2026-01-01T00:01:00.000Z";
+  const reqs = (entries, rule, mod) => mod.rolesUsage(entries, rule).implementer.usage.requests;
+  const agree = (entries) => ["sum", "last-stop"].every((r) => JSON.stringify(V.rolesUsage(entries, r)) === JSON.stringify(CR.rolesUsage(entries, r)));
+  const chains = {
+    first: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-1", T1, 5)],
+    session: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-2", T0, 5)],
+    spelling: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu:implementer", "s-1", T0, 5)],
+    same: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-1", T0, 5)],
+  };
+  for (const [name, label] of [["first", "last-stop counts both stops of one agent whose first differs"], ["session", "...both stops of two sessions with the same agent and first"], ["spelling", "...both stops of kukulu-implementer and kukulu:implementer in one session with the same first"]]) {
+    eq(reqs(chains[name], "last-stop", CR) + "|" + reqs(chains[name], "last-stop", V), "7|7", label);
+  }
+  eq(reqs(chains.same, "last-stop", CR) + "|" + reqs(chains.same, "last-stop", V), "5|5", "a later stop with the same session, agent and first supersedes the earlier one");
+  eq(Object.values(chains).every(agree), true, "both copies of rolesUsage agree on that chain under sum and last-stop");
+
   const lastStop = fresh({ roles: routed, extra: twice, usageRule: "last-stop" });
   eq(run(lastStop.dir).status, 0, "a manifest naming last-stop with last-stop sums verifies");
   rewriteManifest(lastStop.dir, lastStop.key, (mf) => { mf.roles.implementer.usage = JSON.parse(sums("sum")); });
