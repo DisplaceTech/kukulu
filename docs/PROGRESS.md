@@ -64,7 +64,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-06 The 0.9.0 corrections
 - [x] P5-07 The external links
 - [x] P5-08 Release 0.9.1
-- [ ] P5-09 Phase 5 end: push and record the manual checks
+- [x] P5-09 Phase 5 end: push and record the manual checks
 
 ## Log
 
@@ -334,3 +334,7 @@ Appendix B, searched across the eight files; no document changed (empty commit):
 ### P5-08 — ce92cce
 
 Version 0.9.1 in package.json, plugin.json, VERSION and the README badge; CHANGELOG [Unreleased] renamed to [0.9.1] - 2026-11-28, placeholder removed, lines added for C-12 and D-01..D-07, every built requirement cited (tested), no Breaking heading, finish-or-archive and run-agents-sync sentences present. No metrics fixture pinned the version. mcp-tools.md already matched the changed tools. docs/feedback/2026-11-26-project-h.md is absent, so no header edit.
+
+### P5-09 — e5bacde
+
+Branch pushed to origin; final tree verified green (kukulu_verify, 5787 assertions in 16 suites). Manual check: NOT VERIFIED (human): the commands in docs/local-runners.md, the smoke test included, start a fully local session on the owner's inference host and complete a tool loop. Owed from earlier releases, for HANDOFF: 0.9.0 check 1 failed and is replaced by Phase 1's check; check 2 met for a swap (seven waits of 14.1 to 18.2 s matching the proxy's log), not seen for the larger model inside a flight; checks 3 and 4 met; check 5 ran with the one unexplained timeout of Phase 2; 0.8.1's Phase 0 to 3 manual checks (docs/flights/v0-8-1/HANDOFF.md) still owed unchanged.
