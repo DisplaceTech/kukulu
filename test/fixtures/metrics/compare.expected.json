@@ -700,6 +700,12 @@
         "diff": 0
       },
       {
+        "label": "stageReoffers",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "repeatRefusals",
         "a": "not recorded",
         "b": "not recorded",

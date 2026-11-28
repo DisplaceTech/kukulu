@@ -24,6 +24,7 @@ All notable changes to this plugin. Format follows
 - `kukulu_agents_sync` writes the plugin-root read rule, the configured allow rules and `defaultMode` into `.claude/settings.local.json`, and removes only what it wrote (U-01).
 - The headless ceiling is lifted in the sandbox and in `.claude/settings.local.json`, and `session.headlessCeiling` reports it (U-02).
 - The fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row is refused and halts the flight (U-03).
+- A stage offered three times in one round with nothing done halts the flight (U-04).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

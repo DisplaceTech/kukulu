@@ -4724,6 +4724,7 @@ function runResume({ reason } = {}) {
   const previousHalt = st.halted;
   st.halted = null;
   delete st.haltStream;
+  delete st.offer;
   const crPaths = cleanroomPaths(st);
   const commit = withRollback([P.state, P.feedback, ...crPaths], () => {
     saveState(st);
@@ -5031,7 +5032,7 @@ function summaryCommit({ content } = {}) {
  * the last record when it is a `start`. A new stage closes it and opens another; `done` and `halt` close it;
  * the same stage and round again writes nothing.
  */
-function recordTimeline(res, activation = null, afterReset = () => {}) {
+function recordTimeline(res, activation = null, afterReset = () => {}, extras = {}) {
   const st = loadState();
   const timeline = Array.isArray(st.timeline) ? st.timeline : [];
   // An activate record is not a span edge: the open span is the last start or end.
@@ -5050,7 +5051,7 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
   } else if (activation) {
     records.push(activationRecord(activation));
   }
-  if (!records.length) return res;
+  if (!records.length && !extras.offer && !extras.halt) return res;
   // A flight's first record starts its metrics afresh: the directory holds one flight's usage, never two.
   if (!timeline.length) {
     try {
@@ -5074,6 +5075,13 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
     withRollback(paths, () => {
     st.timeline = [...timeline, ...records];
     noteHarness(st);
+    // The stage offered again with nothing done: count the offer, or halt before the stage's runner is probed (SPEC U-04).
+    if (extras.offer) st.offer = extras.offer;
+    if (extras.halt) {
+      st.halted = res.reason;
+      delete st.haltCap;
+      if (cfg().policies.feedback) appendFeedback("controller", res.reason, "stage-stalled", "auto");
+    }
     // A runner that did not serve its model halts the flight: not a round-cap halt, so kukulu_run_resume clears it.
     if (activation?.error) {
       st.halted = res.reason;
@@ -5123,7 +5131,7 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
       }
     }
     if (metricsNote && cfg().policies.feedback && !(exists(P.feedback) && read(P.feedback).includes(JSON.stringify(metricsNote)))) appendFeedback("controller", metricsNote, "metrics", "auto");
-    if (gitFacts().inRepo) gitCommitIfChanged(paths, records.at(-1).event === "end" || activation?.error ? "chore: stage end" : `chore: stage ${records.at(-1).stage}`, { stage: "controller", noSigningFallback: true });
+    if (gitFacts().inRepo) gitCommitIfChanged(paths, extras.halt || activation?.error || records.at(-1)?.event === "end" ? "chore: stage end" : `chore: stage ${records.at(-1)?.stage ?? res.stage}`, { stage: "controller", noSigningFallback: true });
     });
   } catch (e) {
     return { ...res, timelineNote: `the stage timeline was not recorded this call: ${e instanceof Error ? e.message : String(e)}` };
@@ -5209,7 +5217,7 @@ function activateRunner(role) {
   return { ...base, error, reason };
 }
 
-const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0 };
+const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0, stageReoffers: 0 };
 
 /** The metrics counters (.kukulu/metrics/counters.json), or null when the file is absent or unreadable. */
 function readCounters() {
@@ -5263,6 +5271,18 @@ function next() {
   const archiveNote = res.stage === "done" ? closeArchivedSpan() : null;
   let activation = null;
   let countersNote = null;
+  // A stage offered again, in the same round, with PROGRESS.md unchanged, is the same offer: its agent returned without finishing.
+  let offer = null;
+  let stalled = false;
+  if (res.agent && !res.restartRequired && ROLE_OF_STAGE[res.stage]) {
+    const progress = exists(P.progress) ? sha256Hex(fs.readFileSync(P.progress)) : "-";
+    const before = loadState().offer;
+    const count = before && before.stage === res.stage && before.round === res.round && before.progress === progress ? before.count + 1 : 1;
+    if (count >= STAGE_OFFER_LIMIT) {
+      stalled = true;
+      res = nextDecision(`the ${res.stage} stage was offered ${count} times in round ${res.round} and nothing changed between the offers: its agent returned without finishing. Read the agent's last message in the session, fix the cause (a permission it lacks, a runner that cannot serve it, a model that cannot follow the stage's instructions), then resume: kukulu_run_resume({ reason: "<what you fixed>" })`);
+    } else offer = { stage: res.stage, round: res.round, progress, count };
+  }
   if (ROLE_OF_STAGE[res.stage] && res.restartRequired === false) {
     const beforeAt = new Date().toISOString();
     const a = activateRunner(ROLE_OF_STAGE[res.stage]);
@@ -5278,7 +5298,8 @@ function next() {
   }
   const out = recordTimeline(res, activation, () => {
     if (activation?.error) countersNote = bumpCounter("activateFailures");
-  });
+    if (stalled) countersNote = bumpCounter("stageReoffers") ?? countersNote;
+  }, { offer, halt: stalled });
   return { ...out, ...(countersNote ? { countersNote } : {}), ...(archiveNote ? { metricsNote: archiveNote } : {}) };
 }
 
@@ -6126,7 +6147,7 @@ const S = (props, required = []) => ({
 });
 const TOOLS = [
   { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
-  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms, shape? } (with \"shape\", once per runner and served id, a second probe sends a request shaped like the harness's own and shape records whether it was accepted and the tool call delivered, and a runner that rejects it or drops the code halts the flight before the stage); a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
+  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms, shape? } (with \"shape\", once per runner and served id, a second probe sends a request shaped like the harness's own and shape records whether it was accepted and the tool call delivered, and a runner that rejects it or drops the code halts the flight before the stage); a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. The same stage offered a third time in one round with docs/PROGRESS.md unchanged is not offered: the call halts the flight (the agent returned without finishing) before any runner is probed. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
   { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" } }), fn: planCommit },
   { name: "kukulu_run_start", description: "Begin (or resume) an implementation run: create/reuse the build branch, arm the implement guard lock, stamp Branch/Started in PROGRESS.md, commit. Idempotent. The result carries signingNote when commits are or will be unsigned and says whether kukulu_pr_finalize will wait for signatures. With stream, also create (or resume) that stream's git worktree for a parallel wave, run parallel.setup in it, and return its cwd: do all of that stream's work inside cwd.", inputSchema: S({ stream: { type: "string", description: "a stream of the current parallel wave, when kukulu_next handed you one" } }), fn: runStart },
   { name: "kukulu_task_next", description: "Select the next task (first [~], else first [ ]), auto-skip tasks whose dependencies are blocked, mark it [~], and return its PLAN.md text, its dependencies' log entries (dependencyLogs) and its own log entries (taskLog, null for a fresh task; an unblock or reopen reason is in it). Returns { done: true } when none remain.", inputSchema: S({ stream: { type: "string", description: "restrict to this stream's tasks (parallel waves only)" } }), fn: taskNext },
@@ -6256,6 +6277,9 @@ const TOOLS = [
 function send(msg) {
   process.stdout.write(JSON.stringify(msg) + "\n");
 }
+
+// ⚠️ ASSUMPTION: how many times kukulu_next may offer one stage in one round with nothing done before it halts the flight (SPEC 5.6).
+const STAGE_OFFER_LIMIT = 3;
 
 // ⚠️ ASSUMPTION: how many identical calls in a row of kukulu_agents_sync or kukulu_config_show a controller gets before it is refused (SPEC 5.6).
 const REPEAT_LIMIT = 5;

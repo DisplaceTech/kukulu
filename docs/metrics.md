@@ -96,6 +96,7 @@ A role is priced only on the `anthropic` runner, so a local runner that serves a
 | `tasksReopened` | `kukulu_task_reopen` calls |
 | `mutantsRun` | `kukulu_mutate` calls that ran their commands (a refused call counts nothing) |
 | `mutantsSurvived` | those whose mutant no command or constraint killed (an inconclusive result is a run and no survivor) |
+| `stageReoffers` | times `kukulu_next` halted the flight because it was about to offer a stage a third time in one round with nothing done between the offers |
 | `repeatRefusals` | refusals of a fifth or later identical call in a row of `kukulu_agents_sync` or `kukulu_config_show`, counted while a plan is on disk |
 | `activateFailures` | times a runner failed to serve its model and the flight halted |
 
@@ -150,7 +151,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `tasks.total`, `tasks.done`, `tasks.blocked`, `tasks.skipped` | the task counts of `docs/PROGRESS.md` |
 | `tasks.reopened` | the `tasksReopened` counter |
 | `friction.feedback.<category>` | the entries of `.kukulu/feedback.jsonl` counted by `category`, always with `restart` and `runner-drift` |
-| `friction.guardReblocks`, `friction.verifyRuns`, `friction.verifyFailures`, `friction.mutantsRun`, `friction.mutantsSurvived`, `friction.activateFailures`, `friction.repeatRefusals` | the counters of `.kukulu/metrics/counters.json`; `null` without the file |
+| `friction.guardReblocks`, `friction.verifyRuns`, `friction.verifyFailures`, `friction.mutantsRun`, `friction.mutantsSurvived`, `friction.activateFailures`, `friction.stageReoffers`, `friction.repeatRefusals` | the counters of `.kukulu/metrics/counters.json`; `null` without the file |
 | `tree.commits` | the number of commits since the merge base |
 | `tree.filesChanged`, `tree.insertions`, `tree.deletions` | the `git diff --shortstat` line against the merge base (an omitted part is 0); all four `tree` fields are `null` without a merge base |
 

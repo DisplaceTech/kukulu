@@ -1047,6 +1047,112 @@ for (const [label, patch] of [
   });
 }
 
+// ---------------------------------------------------------------- a stage offered again with nothing done (P3-05)
+
+{
+  const stateOf = (repo) => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  const reviewRepo = () => {
+    const repo = plannedRepo();
+    markTasks(repo, ALL_DONE);
+    setState(repo, { implemented: true });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: implemented"]);
+    return repo;
+  };
+  const REASON = (stage, n, round) => `the ${stage} stage was offered ${n} times in round ${round} and nothing changed between the offers: its agent returned without finishing. Read the agent's last message in the session, fix the cause (a permission it lacks, a runner that cannot serve it, a model that cannot follow the stage's instructions), then resume: kukulu_run_resume({ reason: "<what you fixed>" })`;
+  const stalls = (repo) => (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.category === "stage-stalled") : []);
+  const counters = (repo) => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+  {
+    const repo = reviewRepo();
+    await withServer(repo, async ({ call }) => {
+      const first = await call("kukulu_next");
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const second = await call("kukulu_next");
+      eq(first.stage + "|" + second.stage + "|" + subject(repo) + "|" + stateOf(repo).offer.count, "review|review|chore: stage review|2", "two offers of a review with nothing between them answer");
+      ok(git(repo, ["rev-parse", "HEAD"]) !== head, "...the second as a commit of its own");
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + third.reason, `halt|${REASON("review", 3, 0)}`, "the third halts with the text");
+      eq(third.agent + "|" + third.prompt, "null|null", "...shaped as nextDecision's own halts are");
+      eq(counters(repo).stageReoffers + "|" + stalls(repo).length, "1|1", "...counts stageReoffers and writes one stage-stalled feedback entry");
+      eq(stateOf(repo).halted, REASON("review", 3, 0), "...and state.halted is the reason");
+      eq(subject(repo), "chore: stage end", "...in the chore: stage end commit");
+      ok(!(await call("kukulu_run_resume", { reason: "fixed it" })).error && !("offer" in stateOf(repo)), "kukulu_run_resume clears state.offer with the halt");
+      const again = await call("kukulu_next");
+      eq(again.stage + "|" + stateOf(repo).offer.count, "review|1", "...and the next call offers the stage");
+    });
+  }
+  {
+    const repo = plannedRepo();
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      eq(stateOf(repo).offer.count, 2, "(setup) two offers of the implement stage");
+      markTasks(repo, { "P0-01": "x" });
+      await call("kukulu_next");
+      eq(stateOf(repo).offer.count, 1, "a task finished between offers starts the count again");
+      await call("kukulu_next");
+      setState(repo, { round: 1 });
+      const r = await call("kukulu_next");
+      eq(r.stage + "|" + stateOf(repo).offer.count + "|" + stateOf(repo).offer.round, "implement|1|1", "a new round starts the count again");
+    });
+  }
+  {
+    const probe = mkFakeProbe();
+    const cfgPath = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "warm" } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    const repo = plannedRepo();
+    const env = { KUKULU_CONFIG: cfgPath, KUKULU_RUNNER_PROBE: probe.script };
+    await withServer(repo, ({ call }) => call("kukulu_agents_sync"), { env });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      const calls = probe.calls().length;
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + probe.calls().length, `halt|${calls}`, "the halt comes before the probe: the fake probe's call log is the same before and after the halting call");
+    }, { env });
+  }
+  {
+    const tasks = [
+      { id: "P0-01", title: "Task P0-01", goal: "do it", files: "`package.json`" },
+      { id: "P1-01", title: "Task P1-01", goal: "do it", files: "`src/api/a.txt`", stream: "api" },
+      { id: "P1-02", title: "Task P1-02", goal: "do it", files: "`src/ui/a.txt`", stream: "ui" },
+    ];
+    const repo = plannedRepo({ tasks });
+    markTasks(repo, { "P0-01": "x" });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: serial task done"]);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq((n.streams ?? []).length + "|" + stateOf(repo).offer.count, "2|1", "a wave counts as one offer");
+    });
+  }
+  {
+    const cfgPath = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"] } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    const repo = plannedRepo();
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.restartRequired + "|" + ("offer" in stateOf(repo)), "true|false", "a restartRequired result is not counted");
+    }, { env: { KUKULU_CONFIG: cfgPath } });
+  }
+  {
+    const repo = plannedRepo();
+    markTasks(repo, ALL_DONE);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED", summarized: true });
+    await withServer(repo, async ({ call }) => {
+      for (let i = 0; i < 4; i++) {
+        const n = await call("kukulu_next");
+        if (n.stage !== "done") throw new Error(`expected done, got ${n.stage}`);
+      }
+      eq(("offer" in stateOf(repo)) + "|" + ("halted" in stateOf(repo) && stateOf(repo).halted), "false|false", "done results are not counted, however many");
+    });
+    const halted = plannedRepo();
+    setState(halted, { halted: "stopped by hand" });
+    await withServer(halted, async ({ call }) => {
+      for (let i = 0; i < 4; i++) await call("kukulu_next");
+      eq("offer" in stateOf(halted), false, "halt results are not counted");
+    });
+  }
+}
+
 // ---------------------------------------------------------------- pre-0.6.0 layout and recorded flights (RN-06)
 
 {
@@ -1147,13 +1253,14 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
     const head = git(repo, ["rev-parse", "HEAD"]);
     logCall(repo);
     await call("kukulu_next");
-    eq(git(repo, ["rev-parse", "HEAD"]), head, "a third call in the same stage writes nothing");
+    // The call is the same stage's second offer (P3-05): it writes no timeline record but commits the offer count.
+    eq(git(repo, ["rev-list", "--count", `${head}..HEAD`]) + "|" + subject(repo), "1|chore: stage implement", "a third call in the same stage writes no timeline record, only the offer count in a commit of its own");
     eq(events(timeline()), "start plan, end plan, start implement", "three kukulu_next calls give start, end and start in order in state.timeline");
     eq(events(stageEntries()), "start plan, end plan, start implement", "...and in the chain");
     const starts = stageEntries().filter((e) => e.data.event === "start");
     ok(starts.every((e) => typeof e.data.agent === "string" && typeof e.data.model === "string"), "...with agent and model on each start");
     ok(stageEntries().every((e) => e.role === "controller" && e.stage === e.data.stage && Number.isInteger(e.data.round)), "...the controller's, with the stage and round");
-    eq(git(repo, ["status", "--porcelain"]), "M .kukulu/cleanroom/log.jsonl", "the tree holds nothing after the timeline commits but the hooks' own appends to the log");
+    eq(git(repo, ["status", "--porcelain"]), "", "the tree holds nothing after the commits, the hooks' own appends to the log included");
     const status = await call("kukulu_status");
     eq(JSON.stringify(status.timeline), JSON.stringify(timeline()), "kukulu_status reports the timeline");
     ok(Number.isInteger(status.stageSeconds.plan) && Number.isInteger(status.stageSeconds.implement), "...and whole seconds for each stage");
@@ -1421,6 +1528,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
       eq(shapeCalls(probe), 1, "the next stage on the same runner and id runs no second shape probe");
     }, { env });
     const other = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "shape", servedAs: { "spark/qwen38-27b": "another-id" } } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    markTasks(repo, { "P0-01": "x" });
     await withServer(repo, async ({ call }) => {
       await call("kukulu_next");
       eq(shapeCalls(probe), 2, "a different served id runs one");
@@ -1696,7 +1804,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   await withServer(repo, async ({ call }) => {
     eq((await call("kukulu_status")).counters, null, "kukulu_status.counters is null before anything is counted");
     await call("kukulu_verify");
-    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0 }), "kukulu_status reports the counters");
+    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0, stageReoffers: 0 }), "kukulu_status reports the counters");
     await call("kukulu_run_start");
     eq(git(repo, ["status", "--porcelain"]).includes("metrics"), false, "the counters file is not in git status after kukulu_run_start");
   });

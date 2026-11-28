@@ -118,4 +118,5 @@ Friction
   mutantsSurvived        not recorded  not recorded
   tasksReopened          1             0             -1
   activateFailures       0             0             0
+  stageReoffers          not recorded  not recorded
   repeatRefusals         not recorded  not recorded

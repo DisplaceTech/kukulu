@@ -357,6 +357,7 @@ export function buildMetrics(inputs = {}) {
       mutantsRun: counter("mutantsRun"),
       mutantsSurvived: counter("mutantsSurvived"),
       activateFailures: counter("activateFailures"),
+      stageReoffers: counter("stageReoffers"),
       repeatRefusals: counter("repeatRefusals"),
     },
     tree: treeOf(i.git),
@@ -452,7 +453,8 @@ export function compareMetrics(a, b) {
     }),
     row("tasksReopened", num(A, "tasks", "reopened"), num(B, "tasks", "reopened")),
     row("activateFailures", num(A, "friction", "activateFailures"), num(B, "friction", "activateFailures")),
-    // a counter added after 0.9.0 is absent from an older file, which is not the same as null
+    // counters added after 0.9.0 are absent from an older file, which is not the same as null
+    row("stageReoffers", isObj(A.friction) && !("stageReoffers" in A.friction) ? NOT_RECORDED : num(A, "friction", "stageReoffers"), isObj(B.friction) && !("stageReoffers" in B.friction) ? NOT_RECORDED : num(B, "friction", "stageReoffers")),
     row("repeatRefusals", isObj(A.friction) && !("repeatRefusals" in A.friction) ? NOT_RECORDED : num(A, "friction", "repeatRefusals"), isObj(B.friction) && !("repeatRefusals" in B.friction) ? NOT_RECORDED : num(B, "friction", "repeatRefusals")),
   ];
 

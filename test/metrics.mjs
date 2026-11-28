@@ -796,4 +796,13 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(JSON.stringify([row.label, row.a, row.b, row.diff]), '["repeatRefusals",3,"not recorded",null]', "a 0.9.0 file shows not recorded for repeatRefusals, after activateFailures");
 }
 
+{
+  const fresh = buildMetrics({ counters: { stageReoffers: 2, repeatRefusals: 1 } });
+  eq(fresh.friction.stageReoffers + "|" + buildMetrics({}).friction.stageReoffers, "2|null", "friction carries stageReoffers");
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.stageReoffers;
+  const rows = compareMetrics(fresh, old).sections.friction.filter((r) => /^(activateFailures|stageReoffers|repeatRefusals)$/.test(r.label));
+  eq(JSON.stringify(rows.map((r) => [r.label, r.a, r.b])), '[["activateFailures",null,null],["stageReoffers",2,"not recorded"],["repeatRefusals",1,1]]', "the comparison's stageReoffers row follows activateFailures and precedes repeatRefusals");
+}
+
 finish();

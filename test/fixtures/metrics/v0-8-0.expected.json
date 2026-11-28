@@ -230,6 +230,7 @@
   "mutantsRun": null,
   "mutantsSurvived": null,
   "activateFailures": null,
+  "stageReoffers": null,
   "repeatRefusals": null
  },
  "tree": {

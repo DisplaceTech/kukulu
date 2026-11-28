@@ -632,13 +632,14 @@ const feedbackOf = (repo) => (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile
     eq(git(repo, ["log", "--format=%s", "-2"]).split("\n").join("|"), "chore: stage implement|plan: derive build plan from SPEC", "no commit but the stage timeline's landed on the base branch");
 
     await call("kukulu_run_start");
-    for (let i = 0; i < 3; i++) {
+    // Two calls, not three: a third offer of the stage with nothing done between would halt the flight (P3-05).
+    for (let i = 0; i < 2; i++) {
       const n = await call("kukulu_next");
       eq(n.stage, "implement", `call ${i + 1}: the flight is not halted`);
       ok(!("streams" in n), `call ${i + 1}: still serial`);
     }
     const fb = feedbackOf(repo);
-    eq(fb.length, 1, "exactly one feedback entry across three kukulu_next calls");
+    eq(fb.length, 1, "exactly one feedback entry across the kukulu_next calls");
     eq(fb[0].category, "stream-partition", "of category stream-partition");
     eq(fb[0].stage, "plan", "against the plan stage, since a bad partition is a planning defect");
     like(fb[0].message, /Wave 1 runs serially: .*both touch `shared\.txt`/, "naming the conflict");
