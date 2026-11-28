@@ -4093,8 +4093,8 @@ function runFinish() {
     if (st.policies.pr === "none") {
       pr_url = "skipped: policy";
     } else if (spawnSync("gh", ["--version"], { encoding: "utf8" }).status === 0) {
-      const existing = spawnSync("gh", ["pr", "view", "--json", "url", "-q", ".url"], { cwd: ROOT, encoding: "utf8" });
-      if (existing.status === 0 && existing.stdout.trim()) pr_url = existing.stdout.trim();
+      const existing = openPrFor();
+      if (existing.url) pr_url = existing.url;
       else {
         title = prTitleFor(c, g.branch);
         // --base, always: without it gh targets the repository's default
@@ -4939,6 +4939,23 @@ function reviewSubmit({ verdict, tasks = [], unblock = [], survivorsReviewed } =
 }
 
 /**
+ * The branch's pull request as GitHub reports it: `state` is OPEN, MERGED, CLOSED, or null when gh reports none or fails.
+ * `url` is set only for an open one, because a merged or closed pull request belongs to an earlier flight that used the same
+ * branch name (SPEC C-10).
+ */
+function openPrFor() {
+  const view = spawnSync("gh", ["pr", "view", "--json", "url,state"], { cwd: ROOT, encoding: "utf8", timeout: CHECKS_TIMEOUT_MS });
+  if (view.error || view.status !== 0) return { url: null, state: null };
+  try {
+    const j = JSON.parse(view.stdout);
+    const state = typeof j.state === "string" ? j.state.toUpperCase() : null;
+    return { url: state === "OPEN" && typeof j.url === "string" && j.url ? j.url : null, state };
+  } catch {
+    return { url: null, state: null };
+  }
+}
+
+/**
  * The current branch's pull request as GitHub sees it, for a stage that
  * needs to say whether one exists (F-25): `{ url, state, draft, base }`
  * (plus `expectedBase` when it does not target `baseBranch`), or a string —
@@ -5557,6 +5574,13 @@ function prFinalizeCore({ breaking, resign } = {}, ctx) {
   if (!mb) throw new ToolError(`cannot find a merge base with baseBranch '${cc.baseBranch}'; check out the build branch, or fix baseBranch in docs/kukulu.json`);
 
   const branch = gitFacts().branch;
+  // A merged or closed pull request on this branch name belongs to an earlier flight; finalizing it would report it as this one's.
+  if (cc.policies.pr === "draft" && gitFacts().hasOrigin && spawnSync("gh", ["--version"], { encoding: "utf8", timeout: CHECKS_TIMEOUT_MS }).status === 0) {
+    const pr = openPrFor();
+    if (pr.state === "MERGED" || pr.state === "CLOSED") {
+      throw new ToolError(`the pull request for ${branch} is ${pr.state.toLowerCase()}, so it is not this flight's. Call kukulu_run_finish to open a new draft, or push the branch under a new name`);
+    }
+  }
   const summaryPath = exists(P.summary) ? P.summary : st.archived && exists(path.join(ROOT, st.archived.dir, "SUMMARY.md")) ? path.join(ROOT, st.archived.dir, "SUMMARY.md") : null;
 
   const awaiting = (check) => {
@@ -6283,7 +6307,7 @@ const TOOLS = [
   },
   { name: "kukulu_verify", description: "Self-tests and runs every docs/kukulu.json constraint against the whole repo (tracked files plus new untracked ones, never ignored files or files untracked before the run started), then runs the verify commands plus extraVerify commands for any path prefix the given files fall under. Returns constraint results and per-command exit status and output tails.", inputSchema: S({ files: { type: "array", items: { type: "string" }, description: "Files touched by the task (optional); narrows extraVerify only, never the constraint scan" }, stream: { type: "string", description: "run in this stream's worktree (parallel waves only); refuses if an exclusive command would run" } }), fn: verify },
   { name: "kukulu_stream_finish", description: "Finish one stream of a parallel wave: requires no open tasks in the stream and a clean worktree, merges the stream's branch into the build branch (git merge --no-ff), then removes the worktree and branch. On a merge conflict it aborts, keeps the stream's branch and worktree, and halts the flight with instructions. Returns { stream, merged, mergeCommit, remainingStreams }.", inputSchema: S({ stream: { type: "string", description: "the stream whose tasks are all done or blocked" } }, ["stream"]), fn: streamFinish },
-  { name: "kukulu_run_finish", description: "End an implementation run: requires zero open tasks and docs/HANDOFF.md; commits it, pushes and opens a draft PR against baseBranch unless policies say otherwise, disarms the lock, records the round as implemented, and reports a whole-tree constraint scan (constraints: { ok, failing }) without refusing on it.", inputSchema: S({}), fn: runFinish },
+  { name: "kukulu_run_finish", description: "End an implementation run: requires zero open tasks and docs/HANDOFF.md; commits it, pushes and opens a draft PR against baseBranch unless policies say otherwise (an open PR on the branch is reused; a merged or closed one is not this flight's, so a new draft is opened), disarms the lock, records the round as implemented, and reports a whole-tree constraint scan (constraints: { ok, failing }) without refusing on it.", inputSchema: S({}), fn: runFinish },
   {
     name: "kukulu_run_halt",
     description: "Stop the flight for an operator-level reason the implementer cannot resolve (a dead signing agent, a full disk, a vanished base branch): records the reason, disarms the lock, commits state and PROGRESS.md if they changed. Never resets or cleans the tree.",
@@ -6379,7 +6403,7 @@ const TOOLS = [
     fn: attest,
   },
   { name: "kukulu_flight_archive", description: "Archive a summarized flight so the repository can run its next flight: move PLAN, PROGRESS, HANDOFF, REVIEW, SUMMARY, kukulu.json, .kukulu/state.json and .kukulu/feedback.jsonl into docs/flights/<slug>/ and docs/attestation/ into docs/flights/<slug>/attestation/ (copying SPEC.md, which stays), write a fresh state.json, commit 'chore: archive flight <slug>' and push per policy. slug defaults to the 'flight' key in docs/kukulu.json. Refused unless the flight is summarized, no run is armed, and the tree is clean. All-or-nothing. Returns { slug, dir, moved, copied, commit, push }.", inputSchema: S({ slug: { type: "string", description: "lowercase letters, digits and - (at most 40 characters); defaults to docs/kukulu.json's flight" } }), fn: flightArchive },
-  { name: "kukulu_pr_finalize", description: "End a flight. When policies.metrics is on it first commits the flight's usage as chore: flight metrics (docs/METRICS.json, or its archived copy under docs/flights/<slug>/), before the push; the result may carry metricsNote when the file could not be written. Checks that every commit since the merge base with baseBranch is signed (judged from the commits, not from state): if so, or if the policy does not expect signatures (policies.signing off, or auto with signing never configured; the result says so in signatures), marks the draft PR ready and, unless breaking is true, enables auto-merge (gh pr merge --auto, never an immediate merge), per policies.finalize and policies.mergeMethod. If any commit is unsigned and signatures are expected the PR stays a draft, state.awaitingSigning is recorded, the steps are appended to SUMMARY.md, and kukulu_next reports done until it is resolved. breaking is required on the first call unless CHANGELOG.md decides it. Returns { signed, unsigned, ready, merge, signatures, breaking, breakingSource, awaitingSigning, resigned, push, pr, next? }; signatures is required or not required: <why>; merge is enabled, skipped: breaking, skipped: policy, skipped: no pull request, skipped: awaiting signing or unavailable: <why>.", inputSchema: S({ breaking: { type: "boolean", description: "whether this flight is a breaking change, so its PR must not auto-merge; optional when CHANGELOG.md decides (its newest entry has or lacks a Breaking changes section; a disagreeing value is refused), required on the first call otherwise, remembered after" }, resign: { type: "boolean", description: "HUMAN-INITIATED ONLY: never pass this on your own. Re-sign every commit of the branch (git rebase -f --rebase-merges --gpg-sign), force-push with lease, then finalize. For an operator who has unlocked the signing agent after an awaiting-signing result" } }), fn: prFinalize },
+  { name: "kukulu_pr_finalize", description: "End a flight. With policies.pr draft and an origin, it first refuses when the branch's pull request is merged or closed (an earlier flight's, not this one's). When policies.metrics is on it first commits the flight's usage as chore: flight metrics (docs/METRICS.json, or its archived copy under docs/flights/<slug>/), before the push; the result may carry metricsNote when the file could not be written. Checks that every commit since the merge base with baseBranch is signed (judged from the commits, not from state): if so, or if the policy does not expect signatures (policies.signing off, or auto with signing never configured; the result says so in signatures), marks the draft PR ready and, unless breaking is true, enables auto-merge (gh pr merge --auto, never an immediate merge), per policies.finalize and policies.mergeMethod. If any commit is unsigned and signatures are expected the PR stays a draft, state.awaitingSigning is recorded, the steps are appended to SUMMARY.md, and kukulu_next reports done until it is resolved. breaking is required on the first call unless CHANGELOG.md decides it. Returns { signed, unsigned, ready, merge, signatures, breaking, breakingSource, awaitingSigning, resigned, push, pr, next? }; signatures is required or not required: <why>; merge is enabled, skipped: breaking, skipped: policy, skipped: no pull request, skipped: awaiting signing or unavailable: <why>.", inputSchema: S({ breaking: { type: "boolean", description: "whether this flight is a breaking change, so its PR must not auto-merge; optional when CHANGELOG.md decides (its newest entry has or lacks a Breaking changes section; a disagreeing value is refused), required on the first call otherwise, remembered after" }, resign: { type: "boolean", description: "HUMAN-INITIATED ONLY: never pass this on your own. Re-sign every commit of the branch (git rebase -f --rebase-merges --gpg-sign), force-push with lease, then finalize. For an operator who has unlocked the signing agent after an awaiting-signing result" } }), fn: prFinalize },
   {
     name: "kukulu_release",
     description: "Release the flight that origin/<base> says was archived last, after a human has merged its pull request: it fetches origin and reads the merged flight from origin/<base>, so it needs no checkout and works from any branch. Tags the merge commit v<x.y.z> from CHANGELOG.md's newest numbered entry (signed when tag.gpgsign is true or the flight's commits were signed), pushes the tag, and creates a GitHub release from that entry (a draft unless publish is true). Refuses before the tag when the fetch fails, origin/<base> has no archived flight, the PR is not MERGED, the CHANGELOG has no numbered entry at the merge commit, or the tag already exists (unless it is at the merge commit and has no release yet, when only the release is created). A repeated call creates only what is missing. Last, fast-forwards the local base only when it is checked out with no tracked changes. For the flight controller, on the operator's request only. Returns { tag, sha, release, draft, flight: { slug, dir, from }, localState, fastForward }.",

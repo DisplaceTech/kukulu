@@ -977,6 +977,32 @@ for (const heading of ["Widget 1.0 \u2013 Specification", "Widget 1.0: Specifica
   }, noGh);
 }
 
+// A merged or closed pull request on the branch is not this flight's (P4-10, C-10).
+for (const [label, fixture, expectCreate] of [["an open", "pr-draft.json", false], ["a merged", "pr-merged.json", true], ["a closed", "pr-closed.json", true]]) {
+  const repo = plannedRepo();
+  git(repo, ["remote", "add", "origin", mkBareRemote()]);
+  const ghDir = mkFakeGhBin();
+  writeFile(ghDir, "pr.json", fs.readFileSync(path.join(ROOT, "test", "fixtures", "gh", fixture), "utf8").replace("/pull/1", "/pull/9"));
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    await call("kukulu_task_next");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n" });
+    await call("kukulu_task_done", { id: "P0-01", log: "x" });
+    await call("kukulu_task_block", { id: "P0-02", reason: "x / y / z" });
+    await call("kukulu_task_next");
+    writeFile(repo, "docs/HANDOFF.md", "# handoff\n");
+    const r = await call("kukulu_run_finish");
+    const created = readFile(ghDir, "calls.log").split("\n").some((c) => c.startsWith("pr create"));
+    if (expectCreate) {
+      eq(created, true, `${label} pull request on the branch leads to gh pr create`);
+      eq(r.pr, "https://github.invalid/pull/1", "...and the result's pr is the new URL");
+    } else {
+      eq(created, false, "kukulu_run_finish reuses an open pull request: no gh pr create");
+      eq(r.pr, "https://github.invalid/pull/9", "...and reports its URL");
+    }
+  }, { env: { PATH: `${ghDir}:${process.env.PATH}` } });
+}
+
 // ---------------------------------------------------------------- run_halt
 
 {

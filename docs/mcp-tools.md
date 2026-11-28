@@ -355,7 +355,7 @@ End an implementation run and hand off to review.
 
 1. Commits `docs/HANDOFF.md` as `chore: handoff for review`.
 2. Records the round as implemented in `.kukulu/state.json` and commits it as `chore: round N implemented`.
-3. Pushes to `origin` if `policies.push` is true and there is one, and, if `policies.pr` is not `"none"` and `gh` is on `PATH`, opens a draft PR against `baseBranch` (`--base`, always) with `HANDOFF.md` as the body, or reports the existing one. The new PR is titled `prTitle` from `docs/kukulu.json`, else `<flight>: <spec title>` (the first top-level heading of `docs/SPEC.md` without a trailing "Specification"; the heading alone when there is no `flight`), else `Build: <branch>`, cut to 120 characters, with no round suffix; an existing PR is never retitled.
+3. Pushes to `origin` if `policies.push` is true and there is one, and, if `policies.pr` is not `"none"` and `gh` is on `PATH`, opens a draft PR against `baseBranch` (`--base`, always) with `HANDOFF.md` as the body, or reports the existing open one. A merged or closed pull request on the branch (an earlier flight that used the same branch name) is not reused: with none open, a new draft is created. The new PR is titled `prTitle` from `docs/kukulu.json`, else `<flight>: <spec title>` (the first top-level heading of `docs/SPEC.md` without a trailing "Specification"; the heading alone when there is no `flight`), else `Build: <branch>`, cut to 120 characters, with no round suffix; an existing PR is never retitled.
 4. Deletes the lock, standing the guard hook down.
 5. Runs every constraint over the whole tree, as `kukulu_verify` does, and reports the result without refusing on it.
 
@@ -557,6 +557,8 @@ After it, `kukulu_next` reports `done` until `docs/SPEC.md` is edited, then `pla
 End a flight: mark its draft pull request ready and, unless the flight is breaking, ask GitHub to merge it once its checks pass. Kūkulu never merges a pull request itself; the only `gh pr merge` it ever runs carries `--auto`.
 
 **Arguments:** `{ breaking, resign? }`, booleans. `breaking` is required on the first call unless `CHANGELOG.md` decides it (see below); later calls reuse the remembered `state.breaking`. `resign` is human-initiated only: no agent passes it on its own (see below).
+
+**Refuses a merged or closed pull request.** With `policies.pr` `"draft"`, an `origin` and `gh` on `PATH`, after the merge-base check and before any write or push, it asks `gh pr view --json url,state` once; when the branch's pull request is `MERGED` or `CLOSED` it refuses with `the pull request for <branch> is <merged|closed>, so it is not this flight's. Call kukulu_run_finish to open a new draft, or push the branch under a new name`. With an open pull request, none, or a `gh` failure it continues as before.
 
 **Refuses when** (before anything is written): the summary is not committed (`state.summarized`, or, after an archive, the archived `state.json`); `breaking` is not a boolean or was never given; or there is no merge base with `baseBranch`. After an archive it reads `docs/flights/<slug>/kukulu.json` for the config.
 

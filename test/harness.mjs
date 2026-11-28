@@ -127,6 +127,10 @@ export function mkFailingGhBin() {
  * copies its `--notes-file` to `release-notes.txt`, fails with `release-fails` on stderr when
  * that exists, else writes `release.json` and prints a URL. Every invocation is appended to
  * `<dir>/calls.log`. Prepend the directory to PATH.
+ *
+ * `pr view --json …` prints `pr.json`, so a test holds the pull request in a given state by writing `pr.json`
+ * with `"state":"OPEN"`, `"MERGED"` or `"CLOSED"` (recorded copies: test/fixtures/gh/pr-merged.json, pr-closed.json);
+ * `pr create` then overwrites it with a new open draft.
  */
 export function mkFakeGhBin() {
   const dir = mkDir("kukulu-gh-");

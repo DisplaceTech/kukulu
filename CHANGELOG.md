@@ -48,6 +48,7 @@ All notable changes to this plugin. Format follows
 
 ### Fixed
 
+- A merged or closed pull request on the branch is no longer taken for the flight's own: `kukulu_run_finish` opens a new draft and `kukulu_pr_finalize` refuses (C-10).
 - A committed `METRICS.json`'s `tree.commits` counts the commit that carries it; `kukulu_status` reports `commits` (C-06).
 - A request the runner refused, recorded with no tokens, is no longer counted as a request (C-02).
 - A clean-room flight's metrics no longer count a re-blocked agent's requests twice; `usage.superseded` says how many records a later stop replaced (C-01).

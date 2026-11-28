@@ -1108,6 +1108,38 @@ const ghCalls = (ghDir) => readFile(ghDir, "calls.log").split("\n").filter(Boole
   }, opts);
 }
 
+// A merged or closed pull request on the branch is not this flight's (P4-10, C-10).
+for (const [state, fixture] of [["merged", "pr-merged.json"], ["closed", "pr-closed.json"]]) {
+  const { repo, ghDir, opts } = finalizeRepo({ policies: { pr: "draft" } });
+  writeFile(ghDir, "pr.json", ghFixture(fixture));
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const stateBefore = readFile(repo, ".kukulu/state.json");
+  await withServer(repo, async ({ call }) => {
+    isError(await call("kukulu_pr_finalize", { breaking: false }), new RegExp(`^the pull request for build/x is ${state}, so it is not this flight's\\. Call kukulu_run_finish to open a new draft, or push the branch under a new name$`), `kukulu_pr_finalize refuses ${state === "merged" ? "a merged pull request with the text" : "...and a closed one"}`);
+  }, opts);
+  eq(git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, ".kukulu/state.json") === stateBefore), head + "|true", "...with HEAD unmoved and state unchanged");
+  eq(git(repo, ["ls-remote", "origin"]), "", "...and nothing pushed");
+  eq(ghCalls(ghDir).filter((c) => c.startsWith("pr ready") || c.startsWith("pr merge")).length, 0, "...and gh never marked it ready or merged");
+}
+
+{
+  const { repo, ghDir, opts } = finalizeRepo({ signed: true, policies: { pr: "none" } });
+  writeFile(ghDir, "pr.json", ghFixture("pr-merged.json"));
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    ok(!r.isError, "with policies.pr none it does not look at the pull request");
+    eq(fs.existsSync(path.join(ghDir, "calls.log")) ? ghCalls(ghDir).filter((c) => c.startsWith("pr view")).length : 0, 0, "...and runs no gh pr view");
+  }, opts);
+}
+
+{
+  const { repo, opts } = finalizeRepo({ signed: true, policies: { pr: "draft" } });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    eq(r.unsigned, 0, "an open pull request finalizes as before");
+  }, opts);
+}
+
 for (const [label, args, policies, expect, mergeFails] of [
   ["no policies block", { breaking: false }, null, { calls: ["pr ready"], merge: "skipped: policy", ready: true }],
   ["auto, not breaking", { breaking: false }, {}, { calls: ["pr ready", "pr merge --auto --merge --subject Widget thing (#1)"], merge: "enabled", ready: true }],
