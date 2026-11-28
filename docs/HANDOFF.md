@@ -107,3 +107,13 @@ Owed from earlier releases:
 - `kukulu_plan_commit({ dryRun: true })` runs `checkConstraints` with the candidate `PROGRESS.md` (`progressOverride`), so a rule's `from` activates from the candidate, not from the file on disk.
 - The repeat and offer limits (`REPEAT_LIMIT`, `STAGE_OFFER_LIMIT`) live on one line each in `mcp/server.mjs`; the constraint `no-hardcoded-loop-limits` guards that.
 - The checkpoint key, the controller and `scripts/sandbox.mjs` stay the only place a container engine is spawned; `scripts/sandbox-entry.mjs` and `mcp/relay.mjs` still read no key and write no `.kukulu/`.
+
+## Round 1
+
+Review-fix round 1: three tasks, all done, none blocked. Head 3914ee6 before this handoff commit.
+
+- R1-01: `compareMetrics`'s floor-line count sums `usage.unread`'s `unparsed`, `error` and `invalid` only; `unattributed` is excluded. Three tests added in `test/metrics.mjs`; `docs/metrics.md` updated; compare fixtures unchanged (they hold `not recorded`). No CHANGELOG line, since the existing entry describes the floor line generally.
+- R1-02: test-only. `test/attest.mjs` proves last-stop supersedes only on matching session, agent spelling and first, in both `rolesUsage` copies. Six hand-made mutants (each of three comparisons, both copies) are caught.
+- R1-03: test-only. `survivorsReviewed: false` is refused like an absent value; the hold lists twenty seqs and adds `and <k> more` only above twenty.
+- Interpretation: none. `kukulu_mutate` was not run; mutants were checked by reasoning (R1-01, R1-03) or by hand (R1-02).
+- Manual checks: none.
