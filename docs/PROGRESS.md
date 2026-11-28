@@ -34,7 +34,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-07 A runner's effort level
 - [x] P2-08 Phase 2 end: push and record the manual checks
 - [x] P3-01 permissions in the global file
-- [~] P3-02 kukulu_agents_sync writes the allow list and the mode
+- [x] P3-02 kukulu_agents_sync writes the allow list and the mode
 - [ ] P3-03 The headless ceiling
 - [ ] P3-04 A repeated call is refused and halts the flight
 - [ ] P3-05 A stage offered again with nothing done halts the flight
@@ -195,3 +195,7 @@ Manual check: NOT VERIFIED (human), four checks:
 ### P3-01 — 0802f42
 
 validatePermissions (one validator for the global block and each profile's), run from resolveRouting; resolveRouting().permissions {mode, allow, source} with per-key profile replacement; cfgFrom refuses a project permissions key with globalConfigPath(); config_show returns permissions. validateRolesBlock skips permissions in a profile. Docs: operations.md rows, routing.md paragraph, mcp-tools config_show; plugin test branch added outside the cfg-keys loop (permissions is not a cfg() output key). Nothing written to settings yet (P3-02).
+
+### P3-02 — 30f0abd
+
+syncSettings(r) after ensureMcpAllowRule: writes Read(/<plugin root>/**), the resolved allow rules and defaultMode into settings.local.json with the record .claude/kukulu-permissions.json {allow, defaultMode}; removal only of recorded rules; operator-owned entries and changed defaultMode untouched; result settings {allowAdded, allowRemoved, defaultMode, env:null}, null on invalid JSON. The record is added to info/exclude. Four existing assertions in the MCP-rule block updated (plugin-root rule now present). One cleanroom run flaked once under load (passed on rerun). Docs: mcp-tools, operations, routing, README.
