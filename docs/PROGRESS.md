@@ -56,7 +56,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-11 A changelog without brackets
 - [x] P4-12 A profile's policies in the state
 - [x] P4-13 Phase 4 end: push and record the manual check
-- [~] P5-01 local-runners.md: layouts, variables, templates and the smoke test
+- [x] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [ ] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [ ] P5-03 docs/sandbox.md
 - [ ] P5-04 docs/metrics.md and docs/cleanroom.md
@@ -288,3 +288,7 @@ The new test passed on the unchanged tree, so only the test and docs/mcp-tools.m
 ### P4-13 — 4dfb90e
 
 Phase 4 tree verified green (kukulu_verify, 5763 assertions in 16 suites); branch pushed to origin. Manual check: NOT VERIFIED (human): kukulu_metrics on one of project-g's archived clean-room flights reports a usage.unread whose error and invalid add up to the entries the earlier pricing could not read.
+
+### P5-01 — 3c7715c
+
+local-runners.md gains the third layout (### under layouts), the alias variables with session.notes, a runner with no token, the context window (model-config fetched 2026-11-28 and quoted as read, not tried), the served-id/404 section, the two template sections with the exact halt titles, the Timeouts 900000 sentence and the rewritten smoke test (--shape, full claude -p command with --permission-mode acceptEdits, the two lines that show the runner was reached). routing.md served-id paragraph points there; its effort sentence already did. test/plugin.mjs heading list updated; link-host assertion added. Everything described exists in the tree (--shape, activate shape, session.notes, served id in agent files).
