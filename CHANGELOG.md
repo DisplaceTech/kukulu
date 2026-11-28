@@ -32,6 +32,7 @@ All notable changes to this plugin. Format follows
 - The logger's active-time scan is linear in the transcript, and it excludes `.kukulu/metrics/` itself (R-06).
 - `kukulu_review_submit` refuses a submission that hides surviving mutants, and accepts `survivorsReviewed` (R-05).
 - A clean-room flight whose genesis was written by 0.9.0 fails gate check 3 on 0.9.1, because `scripts/cleanroom-log.mjs` and `mcp/cleanroom.mjs` change; finish or archive it before updating. General-mode flights are not affected.
+- A bundle's per-role usage counts a repeated stop once and its manifest says `usageRule: "last-stop"`; the verifier applies the rule the manifest names (C-01).
 - The container's entrypoint starts the harness only after the launcher's `ready` file appears (S-01).
 - Every stage prompt names its skill file by absolute path and says it is a file to read, not a command (U-05).
 - The implementer's commit message goes to `.kukulu-scratch/commit-<ID>.txt`, excluded per clone (U-06).

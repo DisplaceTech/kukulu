@@ -43,7 +43,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-08 A plan with no constraint rules is refused
 - [x] P3-09 policies.holdUnclassified and the hold before summarize
 - [x] P3-10 Phase 3 end: push and record the manual checks
-- [ ] P4-01 rolesUsage takes a rule, and the manifest names it
+- [~] P4-01 rolesUsage takes a rule, and the manifest names it
 - [ ] P4-02 One supersede rule in the metrics, and usage.superseded
 - [ ] P4-03 A zero-token model entry is not a request
 - [ ] P4-04 usage.unread
