@@ -58,7 +58,7 @@ Everything the pipeline knows from disk. It is read-only and safe to call at any
 | `reviewVerdictInFile` | The verdict parsed out of `REVIEW.md`, if one exists |
 | `agentsGenerated` | Role names whose `.claude/agents/kukulu-<role>.md` currently exists |
 | `harness` | The harnesses that drove the flight, `[{ name, version }]` in first-seen order, from each client's MCP `initialize` request (`{ name: "unknown", version: null }` for a client that sent none); `[]` before the first state write that records one |
-| `counters` | The contents of `.kukulu/metrics/counters.json` (`verifyRuns`, `verifyFailures`, `guardReblocks`, `tasksReopened`, `activateFailures`), or `null` when nothing has been counted yet |
+| `counters` | The contents of `.kukulu/metrics/counters.json` (`verifyRuns`, `verifyFailures`, `guardReblocks`, `tasksReopened`, `activateFailures`, `mutantsRun`, `mutantsSurvived`), or `null` when nothing has been counted yet |
 | `agentsGeneratedThisSession` | Role names this MCP server process itself wrote. Diagnostic only, for understanding why `kukulu_next` reported `agentFallback` |
 
 **Refuses when:** `PROGRESS.md` exists but has no `## Tasks` section, `kukulu.json` is not valid JSON, or the merged routing config is malformed (see [routing.md](./routing.md)). All three are corruption, not absence, and guessing past them would produce wrong answers.
@@ -295,6 +295,8 @@ Mutation-test one file: prove that a test fails without the mechanic it covers. 
 **Does:** writes `.kukulu/mutation.json` (a sentinel naming the file), applies the one replacement, runs the commands, and then, whatever happened (a timeout included), restores the file from `HEAD` and deletes the sentinel. Commands default to what `kukulu_verify` would run for that file: every `verify` command plus the `extraVerify` commands whose prefix the file falls under. After applying the mutation and before the commands it runs the active `docs/kukulu.json` constraints over the mutated tree (a rule with an unreached `from` stays inactive), so a mutant that only a constraint catches is a kill. It commits nothing, and the sentinel is excluded through `.git/info/exclude`, never `.gitignore`, so the tree under review stays clean.
 
 It also undoes whatever else the commands changed, such as a test framework's regression seeds. Every tracked file that was clean before the call and differs from `HEAD` afterwards is restored, and every untracked file that is new is removed. A file that was already dirty or untracked before the call is never touched, and nor is an ignored file. Crash recovery restores only the mutated file: by the time it runs, a new untracked file may be the reviewer's own.
+
+**Counts:** a call that ran its commands adds one to the `mutantsRun` counter and, when its mutant survived (not killed and not inconclusive), one to `mutantsSurvived`, and records both for the review in progress in `state.review` (`{ round, mutantsRun, mutantsSurvived }`, `round` being the state's `round` plus one) in `.kukulu/state.json`, uncommitted. A refused call counts nothing, and a counter or state that cannot be written is a `countersNote` on the result and changes nothing else.
 
 If the restore did not take, it says so (naming the file and the command to run by hand), leaves the sentinel, and auto-logs a `mutation-restore` feedback entry under the usual `policies.feedback` guard.
 

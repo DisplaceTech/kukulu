@@ -761,4 +761,18 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(order, "planner model,planner runner,planner family,planner requests,planner input,planner output,planner activeSeconds,planner outputPerActiveSecond,planner stage seconds,planner tool wait,planner longest tool wait,planner other,planner toolErrors,planner cost", "the comparison puts the four rows after outputPerActiveSecond");
 }
 
+{
+  const json = (x) => JSON.stringify(x);
+  const f = buildMetrics({ counters: { verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 5, mutantsSurvived: 2 } }).friction;
+  eq(json([f.mutantsRun, f.mutantsSurvived]), "[5,2]", "friction carries mutantsRun and mutantsSurvived");
+  eq(json([buildMetrics({}).friction.mutantsRun, buildMetrics({}).friction.mutantsSurvived]), "[null,null]", "...null without the counters file");
+  const fresh = buildMetrics({ counters: { mutantsRun: 5, mutantsSurvived: 2 } });
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.mutantsRun;
+  delete old.friction.mutantsSurvived;
+  const rows = compareMetrics(fresh, old).sections.friction.filter((r) => r.label.startsWith("mutants"));
+  eq(json(rows.map((r) => [r.label, r.a, r.b, r.diff])), json([["mutantsRun", 5, "not recorded", null], ["mutantsSurvived", 2, "not recorded", null]]), "a 0.9.0 file shows not recorded for both");
+  eq(compareMetrics(fresh, fresh).sections.friction.map((r) => r.label).filter((l) => /^(verifyFailures|mutants)/.test(l)).join(","), "verifyFailures,mutantsRun,mutantsSurvived", "the rows follow verifyFailures");
+}
+
 finish();

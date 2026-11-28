@@ -13,6 +13,7 @@ All notable changes to this plugin. Format follows
 - `KUKULU_PLUGIN_ROOT` in the environment of every command the server runs for a project (S-05).
 - A usage record carries `toolMs` and `longestToolMs`, the time spent waiting on tool calls and the longest single wait (R-03).
 - `toolSeconds`, `longestToolSeconds`, `stageSeconds` and `otherSeconds` per role in `METRICS.json`, and their rows in the comparison (R-03).
+- `mutantsRun` and `mutantsSurvived` in the counters, `kukulu_status.counters`, `METRICS.json` and the comparison (R-05).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

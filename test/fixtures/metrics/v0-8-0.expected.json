@@ -227,6 +227,8 @@
   "guardReblocks": null,
   "verifyRuns": null,
   "verifyFailures": null,
+  "mutantsRun": null,
+  "mutantsSurvived": null,
   "activateFailures": null
  },
  "tree": {

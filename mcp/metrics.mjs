@@ -354,6 +354,8 @@ export function buildMetrics(inputs = {}) {
       guardReblocks: counter("guardReblocks"),
       verifyRuns: counter("verifyRuns"),
       verifyFailures: counter("verifyFailures"),
+      mutantsRun: counter("mutantsRun"),
+      mutantsSurvived: counter("mutantsSurvived"),
       activateFailures: counter("activateFailures"),
     },
     tree: treeOf(i.git),
@@ -442,6 +444,11 @@ export function compareMetrics(a, b) {
     row("guardReblocks", num(A, "friction", "guardReblocks"), num(B, "friction", "guardReblocks")),
     row("verifyRuns", num(A, "friction", "verifyRuns"), num(B, "friction", "verifyRuns")),
     row("verifyFailures", num(A, "friction", "verifyFailures"), num(B, "friction", "verifyFailures")),
+    // Counters added after 0.9.0: a file without the key never recorded them, which is not the same as null.
+    ...["mutantsRun", "mutantsSurvived"].map((k) => {
+      const val = (m) => (isObj(m.friction) && !(k in m.friction) ? NOT_RECORDED : num(m, "friction", k));
+      return row(k, val(A), val(B));
+    }),
     row("tasksReopened", num(A, "tasks", "reopened"), num(B, "tasks", "reopened")),
     row("activateFailures", num(A, "friction", "activateFailures"), num(B, "friction", "activateFailures")),
   ];

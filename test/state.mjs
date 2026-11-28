@@ -1524,7 +1524,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   await withServer(repo, async ({ call }) => {
     eq((await call("kukulu_status")).counters, null, "kukulu_status.counters is null before anything is counted");
     await call("kukulu_verify");
-    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0 }), "kukulu_status reports the counters");
+    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0 }), "kukulu_status reports the counters");
     await call("kukulu_run_start");
     eq(git(repo, ["status", "--porcelain"]).includes("metrics"), false, "the counters file is not in git status after kukulu_run_start");
   });

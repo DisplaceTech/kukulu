@@ -546,6 +546,8 @@ function mutationRepo({ config = {} } = {}) {
   writeFile(repo, "test/add.test.mjs", ADD_TEST);
   git(repo, ["add", "-A"]);
   git(repo, ["commit", "-qm", "add the fixture sources"]);
+  // A real flight keeps its state file out of the tree; the mutant counts write state.review there. The feedback file stays committable.
+  fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), ".kukulu/state.json\n");
   return repo;
 }
 
@@ -1718,6 +1720,53 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
       ok(sig !== "N" && sig !== "B", "...and the metrics commit is signed afterwards");
     }, { env: { ...opts.env, GIT_CONFIG_GLOBAL: fakeSignerGlobal(gpg) } });
   }
+}
+
+// ---------------------------------------------------------------- mutant counters (P1-06)
+
+{
+  const repo = mutationRepo();
+  const stateOf = () => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  await withServer(repo, async ({ call }) => {
+    const killed = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    eq(killed.killed, true, "(setup) the first mutant is killed");
+    let c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "1|0", "a killed mutant counts mutantsRun 1 and mutantsSurvived 0");
+    const survived = await call("kukulu_mutate", { file: "src/add.mjs", find: "() => 1", replace: "() => 2" });
+    eq(survived.killed, false, "(setup) the second mutant survives");
+    c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "2|1", "a survived mutant counts both");
+    eq(JSON.stringify(stateOf().review), JSON.stringify({ round: 1, mutantsRun: 2, mutantsSurvived: 1 }), "state.review names the review in progress and holds its counts");
+    eq(readFile(repo, "src/add.mjs"), ADD_SRC, "a second mutant after the first finds its file clean and restores only its own residue");
+    eq(stateOf().review.mutantsRun, 2, "...and .kukulu/state.json still holds the count");
+    isError(await call("kukulu_mutate", { file: "src/add.mjs", find: "no such text", replace: "x" }), /./, "a refused kukulu_mutate is an error");
+    c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived + "|" + stateOf().review.mutantsRun, "2|1|2", "...and counts nothing");
+  });
+  setState(repo, { round: 2 });
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    eq(JSON.stringify(stateOf().review), JSON.stringify({ round: 3, mutantsRun: 1, mutantsSurvived: 0 }), "state.review of another round is replaced by fresh counts for the review in progress (round + 1)");
+  });
+}
+{
+  const repo = mutationRepo({ config: { verify: ["false"] } });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b", confirmKill: true });
+    eq(r.inconclusive, true, "(setup) a command that fails without the mutation is inconclusive");
+    const c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "1|0", "an inconclusive result counts a run and no survivor");
+  });
+}
+{
+  const repo = mutationRepo();
+  fs.mkdirSync(path.join(repo, ".kukulu", "metrics", "counters.json"), { recursive: true });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    like(r.countersNote, /mutantsRun counter was not recorded/, "a counters file that cannot be written is a countersNote");
+    eq(r.killed + "|" + /^killed/.test(r.verdict), "true|true", "...and the result is otherwise the same");
+    eq(readFile(repo, "src/add.mjs"), ADD_SRC, "...with the file restored");
+  });
 }
 
 finish();

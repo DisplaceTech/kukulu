@@ -676,6 +676,18 @@
         "diff": 5
       },
       {
+        "label": "mutantsRun",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "mutantsSurvived",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "tasksReopened",
         "a": 1,
         "b": 0,

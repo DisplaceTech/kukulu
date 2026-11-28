@@ -94,6 +94,8 @@ A role is priced only on the `anthropic` runner, so a local runner that serves a
 | `verifyFailures` | those whose command results included a failure (a skipped command or a failing constraint alone is not one) |
 | `guardReblocks` | The implement guard's cumulative re-blocks: the lock's `total`, added when a run finishes or halts. `null` for a flight whose runs never reported one (a legacy bare-number lock has no `total`) |
 | `tasksReopened` | `kukulu_task_reopen` calls |
+| `mutantsRun` | `kukulu_mutate` calls that ran their commands (a refused call counts nothing) |
+| `mutantsSurvived` | those whose mutant no command or constraint killed (an inconclusive result is a run and no survivor) |
 | `activateFailures` | times a runner failed to serve its model and the flight halted |
 
 A counters file that cannot be written is a `countersNote` on the tool's result and never changes the result's `ok`, a refusal or a commit.
@@ -147,7 +149,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `tasks.total`, `tasks.done`, `tasks.blocked`, `tasks.skipped` | the task counts of `docs/PROGRESS.md` |
 | `tasks.reopened` | the `tasksReopened` counter |
 | `friction.feedback.<category>` | the entries of `.kukulu/feedback.jsonl` counted by `category`, always with `restart` and `runner-drift` |
-| `friction.guardReblocks`, `friction.verifyRuns`, `friction.verifyFailures`, `friction.activateFailures` | the counters of `.kukulu/metrics/counters.json`; `null` without the file |
+| `friction.guardReblocks`, `friction.verifyRuns`, `friction.verifyFailures`, `friction.mutantsRun`, `friction.mutantsSurvived`, `friction.activateFailures` | the counters of `.kukulu/metrics/counters.json`; `null` without the file |
 | `tree.commits` | the number of commits since the merge base |
 | `tree.filesChanged`, `tree.insertions`, `tree.deletions` | the `git diff --shortstat` line against the merge base (an omitted part is 0); all four `tree` fields are `null` without a merge base |
 

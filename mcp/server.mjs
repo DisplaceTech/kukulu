@@ -3804,6 +3804,7 @@ function mutate({ file, find, replace, commands, timeoutMs, targeted, filter, co
       verdict = `inconclusive: ${failedCommands[stillFailing]} also fails without the mutation`;
     }
   }
+  const countersNote = countMutant(!killed && !inconclusive);
   return {
     file: relPath,
     killed,
@@ -3817,6 +3818,7 @@ function mutate({ file, find, replace, commands, timeoutMs, targeted, filter, co
     restoredChanges: residue.restoredChanges,
     removed: residue.removed,
     recoveredMutation: recovered,
+    ...(countersNote ? { countersNote } : {}),
   };
 }
 
@@ -4984,7 +4986,7 @@ function activateRunner(role) {
   return { ...base, error, reason };
 }
 
-const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0 };
+const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0 };
 
 /** The metrics counters (.kukulu/metrics/counters.json), or null when the file is absent or unreadable. */
 function readCounters() {
@@ -5008,6 +5010,24 @@ function bumpCounter(name, by = 1) {
   } catch (e) {
     return `the ${name} counter was not recorded: ${e instanceof Error ? e.message : String(e)}`;
   }
+}
+
+/**
+ * Count one mutant that ran its commands, in the flight's counters and in state.review, the count for the review in
+ * progress (round + 1). A state.review of another round is replaced by fresh counts. Never throws: a failure is a
+ * one-line note for the caller to pass on, else null, and nothing is committed.
+ */
+function countMutant(survived) {
+  const notes = [bumpCounter("mutantsRun"), survived ? bumpCounter("mutantsSurvived") : null].filter(Boolean);
+  try {
+    const st = loadState();
+    const round = st.round + 1;
+    const cur = st.review && st.review.round === round ? st.review : { round, mutantsRun: 0, mutantsSurvived: 0 };
+    saveState({ ...st, review: { round, mutantsRun: (cur.mutantsRun ?? 0) + 1, mutantsSurvived: (cur.mutantsSurvived ?? 0) + (survived ? 1 : 0) } });
+  } catch (e) {
+    notes.push(`the review's mutant count was not recorded: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return notes.length ? notes.join("; ") : null;
 }
 
 function next() {
@@ -5901,7 +5921,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_mutate",
-    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, restored, restoredChanges, removed, recoveredMutation }; killed is true when at least one command failed. For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
+    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, restored, restoredChanges, removed, recoveredMutation, countersNote? }; killed is true when at least one command failed. It counts the mutant in the flight's mutantsRun and, when it survived, mutantsSurvived, and records the count for the review in progress in state.review (uncommitted). For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
     inputSchema: S(
       {
         file: { type: "string", description: "repo-relative path of a tracked, clean text file" },

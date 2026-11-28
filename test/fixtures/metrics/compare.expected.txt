@@ -108,11 +108,13 @@ Roles
   totals cost                        6.926         n/a partial (summarizer not recorded)
 
 Friction
-  feedback restart       1   0    -1
-  feedback runner-drift  0   1    +1
-  feedback stall         2   1    -1
-  guardReblocks          3   n/a
-  verifyRuns             20  31   +11
-  verifyFailures         4   9    +5
-  tasksReopened          1   0    -1
-  activateFailures       0   0    0
+  feedback restart       1             0             -1
+  feedback runner-drift  0             1             +1
+  feedback stall         2             1             -1
+  guardReblocks          3             n/a
+  verifyRuns             20            31            +11
+  verifyFailures         4             9             +5
+  mutantsRun             not recorded  not recorded
+  mutantsSurvived        not recorded  not recorded
+  tasksReopened          1             0             -1
+  activateFailures       0             0             0
