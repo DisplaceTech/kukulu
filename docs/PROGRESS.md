@@ -41,7 +41,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-06 Stage prompts name the skill file
 - [x] P3-07 .kukulu-scratch/ for the commit message
 - [x] P3-08 A plan with no constraint rules is refused
-- [~] P3-09 policies.holdUnclassified and the hold before summarize
+- [x] P3-09 policies.holdUnclassified and the hold before summarize
 - [ ] P3-10 Phase 3 end: push and record the manual checks
 - [ ] P4-01 rolesUsage takes a rule, and the manifest names it
 - [ ] P4-02 One supersede rule in the metrics, and usage.superseded
@@ -223,3 +223,7 @@ ensureMetricsExcluded also adds .kukulu-scratch/ (called by run_start and next).
 ### P3-08 — f5c2377
 
 validatePlanTexts adds a constraints problem (exact text) when the parsed config has no or an empty constraints array and PLAN.md's first ## Decisions section has no line (optional hyphen bullet) starting No constraints: plus text. The harness's plan already has a ## Decisions section holding "- none", so tests swap that line. ONE_RULE exported by test/harness.mjs; tests changed: state (4 plannedRepo calls), implement (3), sandbox (2). plan-build skill sentence, mcp-tools check row, operations Constraints sentence.
+
+### P3-09 — 50743fc
+
+policies.holdUnclassified (POLICY_KEYS, bool validation, default false only in cfgFrom); unclassifiedDenials(entries) in the server (same rule as summarizeEntries and the verifier); nextDecision halts before offering summarize with the exact text (<=20 seqs then and <k> more); nothing stored in state.halted. Tests changed: policy key counts nine to ten in routing.mjs and state.mjs. Docs: operations row, Halts paragraph (Eleven things), cleanroom.md recording section and who-can-record paragraph, mcp-tools. state.mjs re-run after the last count fix to confirm.
