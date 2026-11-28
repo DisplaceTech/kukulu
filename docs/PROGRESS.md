@@ -18,7 +18,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-11 Phase 0 end: push and record the manual checks
 - [x] P1-01 Three notes on the logger
 - [x] P1-02 A usage record's round is its stage's round
-- [ ] P1-03 General-mode usage after an archive
+- [x] P1-03 General-mode usage after an archive
 - [ ] P1-04 toolMs and longestToolMs in the usage record
 - [ ] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
 - [ ] P1-06 Mutant counters
@@ -125,3 +125,7 @@ usageFromClaudeCode builds a position Map and a last-row-by-requestId Map once; 
 ### P1-02 — 83166f3
 
 stageAndRound reads stage and round from the open span (last start/end record when a start); state.round no longer read. docs/metrics.md table and adapter text updated; changelog Fixed line. 3 new assertions; existing ones all consistent with span rounds.
+
+### P1-03 — 9d5876c
+
+Logger: general-mode write rule (a) docs/kukulu.json present or (b) state.archived.dir present with a role agent record or a session already in usage.jsonl; stageAndRound reads the archived state.json's timeline when the live state has none. Helpers archivedDir and knownSession. Docs: where-recorded rule and a clean-room Known limits bullet. 7 new assertions; existing general-mode ones unchanged.
