@@ -32,7 +32,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-05 The agent file names the served id
 - [x] P2-06 session: what the session will send
 - [x] P2-07 A runner's effort level
-- [ ] P2-08 Phase 2 end: push and record the manual checks
+- [x] P2-08 Phase 2 end: push and record the manual checks
 - [ ] P3-01 permissions in the global file
 - [ ] P3-02 kukulu_agents_sync writes the allow list and the mode
 - [ ] P3-03 The headless ceiling
@@ -182,3 +182,12 @@ sessionInfo(r) reads ANTHROPIC_BASE_URL host/port, the three DEFAULT_*_MODEL ali
 ### P2-07 — 3d7ce2a
 
 RUNNER_KEYS gains effort (validated against EFFORTS with the exact refusal text); resolveRouting replaces the dropped effort with the configured runner's level, source runner; the agent file and table follow. docs/routing.md runner table and effort paragraph, mcp-tools.md config_show and agents_sync. Manual check for Phase 2 (NOT VERIFIED, human): whether the harness actually sends the level to such a runner.
+
+### P2-08 — 8fab40d
+
+Push: pushed build/2026-11-28 to origin.
+Manual check: NOT VERIFIED (human), four checks:
+(1) --shape fails against the unpatched first template, reports delivered: false against the second model's own template, and passes against both patched ones;
+(2) a capture of what the installed Claude Code sends from an interactive session with the plugin loaded has no content item type the shape lacks (if it has, covers and checkedAgainst are out of date);
+(3) with a runner's effort set, does the level reach the runner's request;
+(4) KUKULU_RUNNER_IT=1 against a real runner: it timed out once in initialize and passed on the next run, and the cause was not found.
