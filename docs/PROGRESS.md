@@ -7,7 +7,7 @@ Started: 2026-11-28T02:44:08.730Z
 
 - [x] P0-01 The 0.9.0 bundle fixture and its compatibility test
 - [x] P0-02 CHANGELOG [Unreleased] with the update notes
-- [ ] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
+- [x] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
 - [ ] P0-04 sandbox.mjs run writes the genesis before the harness starts
 - [ ] P0-05 The entry script waits for the ready file
 - [ ] P0-06 Measure the genesis step against GENESIS_WAIT_MS
@@ -77,3 +77,7 @@ Bundle generated once by a throwaway script (outside repo) following summarizedF
 ### P0-02 — aadbf01
 
 Added ## [Unreleased] with Added/Changed/Fixed above 0.9.0; two Changed lines (gate check 3, agents_sync), placeholder Added line, Fixed fixture line. plugin suite and pre-commit pass.
+
+### P0-03 — e890b05
+
+genesisDue(s, st, c, forcedHalt) added; nextDecision uses it. --genesis CLI handled before the stdin loop (existing genesis checked first, then genesisDue, then cleanroomGenesis; ToolError/CleanroomError -> ok:false exit 1). harness runGenesis added. 24 new assertions in test/cleanroom.mjs; docs and changelog updated. Full suite green.
