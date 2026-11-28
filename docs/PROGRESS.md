@@ -58,7 +58,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-13 Phase 4 end: push and record the manual check
 - [x] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [x] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
-- [~] P5-03 docs/sandbox.md
+- [x] P5-03 docs/sandbox.md
 - [ ] P5-04 docs/metrics.md and docs/cleanroom.md
 - [ ] P5-05 docs/operations.md and README.md
 - [ ] P5-06 The 0.9.0 corrections
@@ -296,3 +296,7 @@ local-runners.md gains the third layout (### under layouts), the alias variables
 ### P5-02 — b75209d
 
 local-runners.md: controller rule with the 22-swap/998 s/112 s numbers, Timeouts load figures (66-80 s, 14-18 s, one machine, default unchanged), new sections Effort, Permission mode, Headless flights, Other things seen, What has been tried (four rows, no Ollama row, sentence beneath). llama-swap template header gains the controller note, release line kept. docs/spikes/P1-07.md addendum. Measurement: before 30 minute default; after 66-80 s and 14-18 s loads on one machine; default unchanged. Interpretation: headings Effort and Other things seen chosen; claims limited to what SPEC states.
+
+### P5-03 — 9736bd6
+
+sandbox.md intro rewritten; added: image id note, post-archive refusal, Signing in (the 3 and 9 connection counts, interactive not opened, API key/local runner not tried), Filling the home volume (both ways), What a base image needed, A headless sandboxed flight, Recording a verdict (form, what it wrote, three cautions), What was seen working, and the five integration markers by name. Earlier tasks' sections kept. No code.
