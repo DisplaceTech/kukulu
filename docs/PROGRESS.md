@@ -56,7 +56,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-11 A changelog without brackets
 - [x] P4-12 A profile's policies in the state
 - [x] P4-13 Phase 4 end: push and record the manual check
-- [ ] P5-01 local-runners.md: layouts, variables, templates and the smoke test
+- [~] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [ ] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [ ] P5-03 docs/sandbox.md
 - [ ] P5-04 docs/metrics.md and docs/cleanroom.md

@@ -626,7 +626,12 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
 {
   const page = read("docs/local-runners.md");
   const headings = page.split("\n").filter((l) => l.startsWith("## "));
-  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## A smoke test before a flight", "docs/local-runners.md has its six sections, in order");
+  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## The alias variables|## A runner with no token|## The context window|## The model name the runner is asked for|## When the runner rejects the harness's requests|## When the runner drops a later system message|## A smoke test before a flight", "docs/local-runners.md has its sections, in order, the two template sections under the titles the halts name");
+  ok(page.includes("## When the runner rejects the harness's requests\n") && page.includes("## When the runner drops a later system message\n"), "local-runners.md has the two template sections under the titles the halts name");
+  ok(page.includes('activate: "shape"') && page.includes("--shape") && page.includes("session.notes"), "...names activate shape, --shape and session.notes");
+  const hosts = new Set(["code.claude.com", "github.com", "forums.developer.nvidia.com", "docs.ollama.com"]);
+  const foreign = [...page.matchAll(/https?:\/\/([^/\s)`'"<>]+)/g)].map((m) => m[1]).filter((h) => !hosts.has(h) && !/\.(example|invalid)$|^(127\.0\.0\.1|localhost)/.test(h) && !/^spark\.example/.test(h));
+  eq(foreign.join(","), "", "...and every external link in it is one of the hosts the page already cites or SPEC D-01 names");
   // each paragraph or list item that names a Claude Code variable holds a link to Claude Code's own docs
   const blocks = page.split(/\n\s*\n/).flatMap((b) => (b.trimStart().startsWith("- ") ? b.split(/\n(?=- )/) : [b]));
   const named = blocks.filter((b) => /`(?:ANTHROPIC_\w+|API_TIMEOUT_MS|MCP_TOOL_TIMEOUT|CLAUDE_CODE_\w+)`/.test(b));

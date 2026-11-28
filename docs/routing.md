@@ -127,7 +127,7 @@ The third form, `node scripts/runner-probe.mjs --endpoint <url> --shape <served 
 
 The model string Kūkulu writes reaches Claude Code unchanged, and Claude Code sends it to whatever `ANTHROPIC_BASE_URL` the session is running under. A `provider/model` string therefore only means something when the session is launched through a router that understands that syntax; plain Claude Code cannot do anything with `Ollama/qwen3.6:35b-a3b`. [claude-code-router](https://github.com/musistudio/claude-code-router) (CCR) is one such router. This section covers its current release line (v3.x, latest v3.1.1 as of this writing). All facts below are cited to CCR's own docs at [ccrdesk.top](https://ccrdesk.top/); read them yourself before relying on any of this in an unattended flight.
 
-For a role on a configured runner the agent file names the served id (see [the served id](#runners)), not the model string. A router that needs the prefixed string, such as `Ollama/qwen3.6:35b-a3b`, keeps it with `servedAs: { "<model string>": "<model string>" }` on that runner.
+For a role on a configured runner the agent file names the served id (see [the served id](#runners)), not the model string. A router that needs the prefixed string, such as `Ollama/qwen3.6:35b-a3b`, keeps it with `servedAs: { "<model string>": "<model string>" }` on that runner. What the 404 looked like when the harness sent the prefixed string is in [local-runners.md](./local-runners.md#the-model-name-the-runner-is-asked-for).
 
 1. **Install and start it.**
 
