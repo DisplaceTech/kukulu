@@ -19,7 +19,7 @@ Kūkulu is a Claude Code plugin: a dependency-free MCP server (`mcp/server.mjs`)
 
 - `npm run lint`: syntax and manifest lint (check-names and check-site included), under 3 s.
 - `pre-commit run --all-files`: hygiene, markdownlint, shellcheck, yamllint, gitleaks, about 4 s.
-- `npm test`: every suite registered in `test/run.mjs`, about 100 s.
+- `npm test`: every suite registered in `test/run.mjs`, one after another: about ten minutes on a quiet machine (`state` and `cleanroom` about two minutes each), and seventeen were measured on a busy one.
 - `npm test -- state review`: named suites only; `node test/review.mjs`: one suite directly; `KEEP_REPO=1 npm test -- drive`: keep the temp repos.
 - `KUKULU_SANDBOX_IT=1 node test/sandbox.mjs`: the real-container integration step (Linux with docker on PATH; never in `verify`).
 - `node scripts/cleanroom-guard.mjs --self-test templates/cleanroom.local-only.example.json`: the guard self-test on the local-only template (once P2-01 of flight v0-8-0 exists).
@@ -32,6 +32,9 @@ Kūkulu is a Claude Code plugin: a dependency-free MCP server (`mcp/server.mjs`)
 - `node scripts/runner-probe.mjs --endpoint <url> --models` or `--warm <served id>`, with `[--timeout-ms N] [--token-env NAME]`: one request to a runner, one JSON line, exit 0, 1 or 2 (from P1-01 of flight v0-9-0).
 - `node scripts/compare-flights.mjs <a> <b> [--trees <dir-a> <dir-b>] [--json]`: two flights' `METRICS.json` side by side (from P2-10 of flight v0-9-0).
 - `KUKULU_RUNNER_IT=1 KUKULU_RUNNER_IT_ENDPOINT=<url> node test/routing.mjs`: the opt-in probe step against a real runner; never in `verify`.
+- `node mcp/server.mjs --genesis`: writes a clean-room flight's genesis without a session and prints one JSON line (`ok`, `genesis`, `written`, or `reason`, or `error`); `scripts/sandbox.mjs run` is its caller (from P0-03 of flight v0-9-1).
+- `node scripts/sandbox.mjs stop --remove-home`: `stop`, then remove the project's home volume (from P0-09 of flight v0-9-1).
+- `node scripts/runner-probe.mjs --endpoint <url> --shape <served id>`: one request shaped like the harness's own; `toolUse`, `delivered` and `stop` in its JSON line (from P2-01 of flight v0-9-1).
 
 ## Module map
 
@@ -96,6 +99,13 @@ Mechanical rules are in the `constraints` of a flight's `docs/kukulu.json`, whic
 - `no-hardcoded-activate-timeout`: the `activateTimeoutMs` default (an ⚠️ ASSUMPTION) is written only as `activateTimeoutMs: r.activateTimeoutMs ?? 1800000,` in `runnerFor`; `mcp/`, `scripts/`, `skills/`, `agents/` and `hooks/` never spell it otherwise, in any form.
 - `probe-node-only`: `scripts/runner-probe.mjs` imports only `node:` modules and no sibling file.
 - `compare-flights-imports`: `scripts/compare-flights.mjs` imports only `node:` modules, `../mcp/metrics.mjs`, and exactly `{ scorePair }` from `../mcp/cleanroom.mjs`.
+- `sandbox-append-after-genesis` (from P0-07 of flight v0-9-1): in `scripts/sandbox.mjs` the text `appendEntry(` appears only on the line `return appendEntry(logPath, fields);` of `appendAfterGenesis`, comments included, and `appendEntry` is never aliased.
+- `sandbox-credentials-by-name` (from P0-08): `scripts/sandbox.mjs` never puts `=` after a credential name, and no line over `CREDENTIAL_ENV` or `credentials` joins a name and a value with `=` or copies `env[<name>]` into a map; a credential is `-e NAME`.
+- `no-hardcoded-genesis-wait`: 60000 is written only as `export const GENESIS_WAIT_MS = 60000;` in `scripts/sandbox-entry.mjs`; never in `scripts/sandbox.mjs` or `mcp/relay.mjs`, in any form.
+- `no-hardcoded-shape-max-tokens`: 512 is written only as `export const SHAPE_MAX_TOKENS = 512;` in `scripts/runner-probe.mjs`.
+- `no-hardcoded-loop-limits` (from P3-04): in `mcp/`, `skills/` and `agents/`, 3 beside `STAGE_OFFER_LIMIT` and 5 beside `REPEAT_LIMIT` appear only on the lines `const STAGE_OFFER_LIMIT = 3;` and `const REPEAT_LIMIT = 5;` of `mcp/server.mjs`; the comment goes on the line above, and neither name is assigned anywhere else.
+- `verdict-tool-controller-only`: no file under `agents/` and none of the four stage skills (`plan-build`, `implement`, `review-build`, `summarize`) names `kukulu_cleanroom_record`.
+- `cost-is-an-estimate` (from P4-05): none of the words bill, bills, billed, spent or paid, in any case, in `mcp/metrics.mjs`, `scripts/compare-flights.mjs`, `docs/metrics.md` or `docs/local-runners.md`; write of time that it is waited or taken.
 The reviewer checks these by reading, because no line pattern can express them:
 
 - Refusals before writes; rollback on a failed commit (principle 3). The one sanctioned exception is the clean-room gate, which appends its own `gate` entry to the log before it refuses.
@@ -117,6 +127,16 @@ The reviewer checks these by reading, because no line pattern can express them:
 - One usage source per mode: a clean-room flight's metrics read usage only from the chain (the archived log after an archive), a general flight's only from `.kukulu/metrics/usage.jsonl`.
 - `METRICS.json` holds no commit hash, and a role with no usage record is `usage: null` and listed in `totals.missing`, never zeros.
 - `policies.metrics`' default `true` is written only in `cfgFrom`; `RUNNER_LIST_TIMEOUT_MS` and the probe's `max_tokens` of 1 are fixed, not tunables.
+- A 0.9.0 bundle verifies unchanged: `test/fixtures/bundles/v0-9-0/` and `test/fixtures/bundles/v0-9-0.verify.json` are committed once (P0-01 of flight v0-9-1) and never edited or regenerated; `git log <merge-base>..HEAD -- test/fixtures/bundles/v0-9-0` shows one commit.
+- The genesis entry's format, `KINDS` and `CHECKPOINT_KEYS` do not change. "A genesis is due" is one function, `genesisDue`, used by `nextDecision` and by `--genesis`; neither holds a copy of its conditions.
+- Under `container+proxy` entry 1 is the genesis: `scripts/sandbox.mjs` appends only through `appendAfterGenesis`, and no other line of it writes the log.
+- An agent cannot grant its own permissions: `permissions` is read only from the global file and its profiles, and is refused in `docs/kukulu.json`. `kukulu_agents_sync` never writes `auto` or `bypassPermissions`, never a rule that allows every Bash command, and never removes or rewrites a settings entry that `.claude/kukulu-permissions.json` does not list.
+- Both copies of `rolesUsage` (`mcp/cleanroom.mjs`, `scripts/verify-attestation.mjs`) take the rule argument and change together; `test/attest.mjs` feeds both the same inputs under each rule.
+- The harness's request shape is written once, in `HARNESS_SHAPE` in `scripts/runner-probe.mjs`, with the harness version it was checked against.
+- `kukulu_plan_commit({ dryRun: true })` writes nothing at all: no file, commit, state, counter or feedback entry. A sync that refuses writes nothing.
+- No skill counts calls, decides a halt or computes a number: the loop limits, the hold and the shape check are the server's.
+- `GENESIS_WAIT_MS` lives only in `scripts/sandbox-entry.mjs`, `SHAPE_MAX_TOKENS` only in `scripts/runner-probe.mjs`, `STAGE_OFFER_LIMIT` and `REPEAT_LIMIT` only in `mcp/server.mjs`; `policies.holdUnclassified`'s default `false` is written only in `cfgFrom`.
+- Documentation states only what was seen: a fact about other software carries a link, the version and the date; something a third party reported is written as reported, and something not tried as not tried.
 
 ## Task protocols
 
@@ -144,13 +164,17 @@ The reviewer checks these by reading, because no line pattern can express them:
 
 **Adding a test suite.** Register it in `test/run.mjs`'s `SUITES` at the position the task names; add its row to CONTRIBUTING.md's suite table and update CONTRIBUTING's two suite counts ("Harness plus N suites", `# all N suites`); update README's two counts (the `test/` line of the repo layout and the "N suites, about …" sentence under Testing) and `test/plugin.mjs`'s "README counts N suites" assertion to the new number word. Thirteen before flight v0-8-0, fourteen after P0-05, fifteen after P2-02; sixteen after P0-01 of flight v0-9-0.
 
-**The fake docker.** `test/harness.mjs`'s `mkFakeDocker()` returns a directory holding a `docker` script to prepend to `PATH`; it appends every invocation to `<dir>/calls.log` and answers from files in that directory (`version.txt`, `image-inspect.txt`, `image-missing`, `inspect.json`, `run-exit`, `exec-output`), with `exec` running the trailing `sh -c <command>` locally when no `exec-output` exists. Recorded engine output lives in `test/fixtures/docker/`, copied into the directory by the test; never inline in a `test/*.mjs`. A server under test gets `KUKULU_SANDBOX=<container name>`, `KUKULU_SANDBOX_ENGINE=docker` and `KUKULU_SANDBOX_HOOKS_PATH=<temp dir>` through `startServer(repo, { env })`. Tests never need a real engine; only the `KUKULU_SANDBOX_IT=1` step does.
+**The fake docker.** `test/harness.mjs`'s `mkFakeDocker()` returns a directory holding a `docker` script to prepend to `PATH`; it appends every invocation to `<dir>/calls.log` and answers from files in that directory (`version.txt`, `image-inspect.txt`, `image-missing`, `inspect.json`, `run-exit`, `exec-output`), with `exec` running the trailing `sh -c <command>` locally when no `exec-output` exists. Recorded engine output lives in `test/fixtures/docker/`, copied into the directory by the test; never inline in a `test/*.mjs`. A server under test gets `KUKULU_SANDBOX=<container name>`, `KUKULU_SANDBOX_ENGINE=docker` and `KUKULU_SANDBOX_HOOKS_PATH=<temp dir>` through `startServer(repo, { env })`. Tests never need a real engine; only the `KUKULU_SANDBOX_IT=1` step does. From P0-04 of flight v0-9-1 the fake's `run` can stay up: it copies `inspect-after-run.json` to `inspect.json` while it runs; with `run-wait-ready` it waits (0.1 s steps, at most 30 s) for `ready` in the runtime directory, then copies the project's `.kukulu/cleanroom/log.jsonl` to `log-at-ready.jsonl` (or creates `log-at-ready.missing`), and writes `ready-timeout` and exits 1 if it never appears; with `run-hold` it then waits for `release`; `stop` creates `stopped`, which ends either wait with exit 137. A directory with none of those files behaves as before. Every test that reaches `run`'s genesis step sets `KUKULU_CLEANROOM_KEY` to a temp path.
 
 **Sandbox sockets in tests.** A Unix socket path is limited to about 100 bytes on macOS, so put sockets under a short temp directory (`os.tmpdir()` plus a short name), never under the repo. Start listeners in-process through the exported `startControllerSocket`, `startLogSocket`, `startProxy` and `startBridge`, and close them in a `finally`. Run `scripts/sandbox.mjs`'s CLI through its exported `main(argv, { platform, env, cwd })`, passing `platform: "linux"`, so the darwin refusal never fires on macOS CI.
 
 **Metrics tests.** A hook test runs `scripts/cleanroom-log.mjs` with `runHook`, a JSON payload shaped as Claude Code sends it, and `CLAUDE_PROJECT_DIR`, `CLAUDE_PLUGIN_ROOT` and `HOME` set; recorded transcripts live in `test/fixtures/transcripts/` and hold no prompt, content or path from any session. A probe test starts a `node:http` server on `127.0.0.1` port 0 in the test process, closes it in a `finally`, and runs the script with `spawn` (never `spawnSync`, which would block the test's own server). A server test replaces the probe with `test/harness.mjs`'s `mkFakeProbe()` through `KUKULU_RUNNER_PROBE` and routes roles with `writeGlobalConfig` and `KUKULU_CONFIG`; a role on a non-Anthropic model needs its generated agent file on disk before the server under test starts (run `kukulu_agents_sync` in an earlier server process). No test needs a GPU, a model or a second machine. Metrics fixtures live in `test/fixtures/metrics/`, ASCII only (escape non-ASCII as `\uXXXX`), with expected values worked out from the rules, not copied from the code's output.
 
 **Notes, not refusals.** A measuring failure (a counter that cannot be written, metrics that cannot be built or written, a usage file that cannot be read) never changes a tool's decision, refusals or commits. The tool adds a one-line `<what>Note` field to its result (`countersNote`, `metricsNote`). A feedback entry (`category: "metrics"`, once per distinct message) is added only where the call is already making a commit that carries `.kukulu/feedback.jsonl`; `kukulu_verify` commits nothing, so it returns the note only. A test makes the write fail by putting a directory where the file belongs.
+
+**Comparison fixtures.** A task that adds a row or a line to the comparison updates `test/fixtures/metrics/compare.expected.txt` and `compare.expected.json` by working the new values out from the rule, never by pasting the script's output, and adds its own small fixture where the task names one. A `METRICS.json` field added after 0.9.0 that is absent from a file prints `not recorded`; present and `null` prints `n/a`. Fixtures are ASCII and end in exactly one newline.
+
+**Loop-limit tests.** From P3-04 and P3-05 of flight v0-9-1, the fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row in one server process is refused, a `kukulu_next` call that offers the same stage and round again commits `chore: stage <name>`, and the third such offer with `docs/PROGRESS.md` unchanged halts. A test that needs more calls puts another tool call between them (`kukulu_status`), starts a fresh server, makes progress between offers, or resumes; never change a limit and never add an override for tests.
 
 **HANDOFF.md.** `kukulu_run_finish` uses `docs/HANDOFF.md` as the draft PR's body. When a flight's spec says its result must not be merged yet (the 0.5.0 flight's did, until a human had run a flight from the working tree), put that instruction in the first line, in bold.
 
@@ -370,5 +394,40 @@ Metrics vocabulary (SPEC §6 C, D, Appendix A):
 - `buildMetrics(inputs)` with `inputs = { plugin, flight, spec, state, caps, routing, usage, counters, feedback, tasks, git, genesis, now }`; `metricsInputs()` in the server gathers them. The flight's home is the archive (`state.archived.dir`) when `state.archived` is set, `docs/kukulu.json` is absent and the live timeline is empty; else the live files.
 - `docs/METRICS.json` is written by `kukulu_next` on a `done` or `halt` that writes a timeline record (in the `chore: stage end` commit) and by `kukulu_pr_finalize` (`chore: flight metrics`, before its first push), only when `policies.metrics` is true. `state.harness` is `[{ name, version }]` from `initialize`'s `clientInfo`.
 - `compareMetrics(a, b)` returns `{ v, header, sections }`; `scripts/compare-flights.mjs` prints `not recorded` for a role with no usage and `partial (<roles> not recorded)` for a total that leaves one out.
+
+SPEC.md wins over PLAN.md, and PLAN.md wins over code comments.
+
+## Flight v0-9-1 notes
+
+This flight builds Kūkulu 0.9.1 (SPEC §1): fixes from the first two weeks of 0.9.0, in six phases. No tool is added or removed and no input field is removed or renamed. The plugin running the flight is the installed 0.9.0, so none of the new behavior is active while the flight runs; where earlier flights' notes disagree with these, these win. This repository has no `docs/cleanroom.json`, so the guard never fires here.
+
+- Every task is serial. `baseBranch` is `main`; build branches are `build/<date>`; `maxRounds` is 8 and `maxRoundsHard` 14. `docs/kukulu.json` has no `policies` block and must not gain `policies.holdUnclassified`, `permissions` or any key this flight adds: the running 0.9.0 does not know them.
+- The tool count stays 27: `docs/mcp-tools.md` keeps "Twenty-seven tools" and README "twenty-seven tools". A task that changes a tool updates its `TOOLS` description and its section of `docs/mcp-tools.md` in the same commit.
+- Never edit `docs/SPEC.md`, `docs/flights/`, `docs/plans/`, `site/`, `docs/site/` or `docs/kukulu.json`, nor `test/fixtures/bundles/v0-9-0/` and `v0-9-0.verify.json` after P0-01. SPEC §4 leaves these untouched: `scripts/cleanroom-guard.mjs`, `scripts/implement-guard.mjs`, `scripts/compare-bundles.mjs`, `hooks/hooks.json`, `agents/*.md`, `mcp/relay.mjs`. Both copies of `rolesUsage` do change, in P4-01 only.
+- `CHANGELOG.md`: P0-02 creates `## [Unreleased]` above `## [0.9.0] — 2026-11-14`; lines go under `### Added`, `### Changed` or `### Fixed`, each citing its requirement (`S-01`, `project-h F-03`); no Breaking changes heading. S-01, S-02, A-01, A-03, U-08 and D-01's template identity are patent pending where the patent is mentioned; never write "patented". P5-08 renames the heading.
+- The first line of `docs/HANDOFF.md`, in bold: **Before the sandboxed clean-room flight, run `node scripts/sandbox.mjs run` once from the working tree on Linux in a throwaway copy and see `gate: ok` with the genesis at entry 1 (SPEC §8 Phase 0).** It is not a "do not merge" line. The file lists every phase's manual checks and the checks still owed from 0.9.0 and 0.8.1 (P5-09's log has them).
+- The macron letter: in prose Kūkulu; in server, script and test source the Unicode escape of U+016B or a rewording; in a `kukulu_task_done` log or a reason only inside the display name. The 24-hour MCP limit is never written in milliseconds; a test reads `.mcp.json`.
+- `docs/metrics.md` and `docs/local-runners.md` are scanned by `cost-is-an-estimate` from P4-05: write none of bill, bills, billed, spent or paid in them, in any task. SPEC's "time the harness spent asking for permission" becomes "was asking for permission".
+- Use labels for other projects (`project-g`, `project-h`), never a real name; cleanflate is public.
+- The shape request's own tool is named only in `scripts/runner-probe.mjs` and tests. In a document, the changelog or a skill write "the readiness tool the request defines": `test/plugin.mjs` fails on a `kukulu_`-prefixed identifier in prose that is not a server tool.
+- `docs/kukulu.json` gives `npm test` 1800000 ms (SPEC §7 says 900000; a full run took 1,035 s on a busy machine while planning).
+- Spikes: `docs/spikes/P0-06.md` (the genesis step beside `GENESIS_WAIT_MS`) and `docs/spikes/P5-07.md` (the external links); P5-02 appends decision 30's loads to `docs/spikes/P1-07.md`. Each tuning task carries the `Measurement:` line. No default changes in this flight.
+- Suites are slow: `state` and `cleanroom` each take minutes, so run one in the background while you read, and run `kukulu_verify` once per task, at the end.
+- A phase-end task changes no file: its commit is `git commit --allow-empty` with the task's title.
+
+Sandbox vocabulary (SPEC §6 S, PLAN Decisions):
+
+- `genesisDue(s, st, c, forcedHalt)` returns `{ early: { stage, reason, why } }`, `{ due: true }` or `{ due: false, reason }`. `--genesis` answers an existing genesis first (`written: false`), so a halted flight can be restarted; "none due" applies only to a state with no genesis.
+- `run`: listeners, container, poll `inspect` every `RUNNING_POLL_MS` (250, fixed) until running, `--genesis` through `spawnSync`, then the file `ready` in the runtime directory; none due or a refusal prints `sandbox run: …`, stops the container and returns 1. The entry script polls `/run/kukulu/ready` every `READY_POLL_MS` (100, fixed) for at most `GENESIS_WAIT_MS`.
+- `hasGenesis(logPath)` and `appendAfterGenesis(logPath, fields)` are exports of `scripts/sandbox.mjs`. One `run` remembers that it has seen the genesis, so after the archive moves the log the proxy still decides by the policy and records nothing. Before a genesis `decide` returns `{ allowed: false, reason: "no genesis yet", body: "kukulu egress: no flight has started in this project", record: false }`.
+
+Records and runners vocabulary (SPEC §6 R, A):
+
+- `USAGE_KEYS` has seventeen keys from P1-04 (`toolMs`, `longestToolMs` after `activeMs`); a fifteen-key record stays valid. A record's `round` is its open span's. After an archive the logger reads the timeline from `<archived.dir>/state.json`.
+- `state.review` is `{ round, mutantsRun, mutantsSurvived }`, saved uncommitted by `kukulu_mutate` and removed by `kukulu_review_submit`. `state.offer` is `{ stage, round, progress, count }`. Counters added: `mutantsRun`, `mutantsSurvived`, `stageReoffers`, `repeatRefusals`.
+- An `activate` record may carry `shape: { ok, toolUse, delivered, ms, checkedAgainst }`; the shape probe runs once per runner and served id until one record has `shape.ok === true` and `shape.delivered !== false`. Nothing of it reaches the chain. `mkFakeProbe().shapeAnswers(list)` answers `--shape`.
+- A generated agent file names the served id for a role on a configured runner (P2-05); `kukulu_next`'s `model` stays the model string. `session` is `{ baseUrl, aliases, model, headlessCeiling, notes }`, `null` behind the sandbox, and never holds a token.
+- `permissions` resolves to `{ mode, allow, source }` in `resolveRouting()`; the record of what a sync wrote is `.claude/kukulu-permissions.json` (`allow`, `defaultMode`, `env`).
+- Refusal and halt texts are quoted in PLAN.md; copy them verbatim.
 
 SPEC.md wins over PLAN.md, and PLAN.md wins over code comments.

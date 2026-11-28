@@ -1,0 +1,71 @@
+# Kūkulu 0.9.1 build progress
+
+Branch: (set by implement)
+Started: (set by implement)
+
+## Tasks
+
+- [ ] P0-01 The 0.9.0 bundle fixture and its compatibility test
+- [ ] P0-02 CHANGELOG [Unreleased] with the update notes
+- [ ] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
+- [ ] P0-04 sandbox.mjs run writes the genesis before the harness starts
+- [ ] P0-05 The entry script waits for the ready file
+- [ ] P0-06 Measure the genesis step against GENESIS_WAIT_MS
+- [ ] P0-07 Nothing is appended before the genesis
+- [ ] P0-08 Credentials reach the engine by name
+- [ ] P0-09 stop --remove-home, and the integration step leaves no volume
+- [ ] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
+- [ ] P0-11 Phase 0 end: push and record the manual checks
+- [ ] P1-01 Three notes on the logger
+- [ ] P1-02 A usage record's round is its stage's round
+- [ ] P1-03 General-mode usage after an archive
+- [ ] P1-04 toolMs and longestToolMs in the usage record
+- [ ] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
+- [ ] P1-06 Mutant counters
+- [ ] P1-07 kukulu_review_submit refuses a submission that hides survivors
+- [ ] P1-08 kukulu_next rewrites the archived metrics after the summarizer
+- [ ] P1-09 Phase 1 end: push and record the manual check
+- [ ] P2-01 runner-probe.mjs --shape
+- [ ] P2-02 activate: "shape"
+- [ ] P2-03 The shape check in kukulu_next
+- [ ] P2-04 A runner that rejects or drops the harness's request halts the flight
+- [ ] P2-05 The agent file names the served id
+- [ ] P2-06 session: what the session will send
+- [ ] P2-07 A runner's effort level
+- [ ] P2-08 Phase 2 end: push and record the manual checks
+- [ ] P3-01 permissions in the global file
+- [ ] P3-02 kukulu_agents_sync writes the allow list and the mode
+- [ ] P3-03 The headless ceiling
+- [ ] P3-04 A repeated call is refused and halts the flight
+- [ ] P3-05 A stage offered again with nothing done halts the flight
+- [ ] P3-06 Stage prompts name the skill file
+- [ ] P3-07 .kukulu-scratch/ for the commit message
+- [ ] P3-08 A plan with no constraint rules is refused
+- [ ] P3-09 policies.holdUnclassified and the hold before summarize
+- [ ] P3-10 Phase 3 end: push and record the manual checks
+- [ ] P4-01 rolesUsage takes a rule, and the manifest names it
+- [ ] P4-02 One supersede rule in the metrics, and usage.superseded
+- [ ] P4-03 A zero-token model entry is not a request
+- [ ] P4-04 usage.unread
+- [ ] P4-05 A cost is called an estimate, and the comparison's header lines
+- [ ] P4-06 Cache, tool-call and API-error rows
+- [ ] P4-07 tree.commits counts the commit that carries the file
+- [ ] P4-08 kukulu_plan_commit dryRun
+- [ ] P4-09 kukulu_mutate returns a constraint summary
+- [ ] P4-10 A merged or closed pull request is not this flight's
+- [ ] P4-11 A changelog without brackets
+- [ ] P4-12 A profile's policies in the state
+- [ ] P4-13 Phase 4 end: push and record the manual check
+- [ ] P5-01 local-runners.md: layouts, variables, templates and the smoke test
+- [ ] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
+- [ ] P5-03 docs/sandbox.md
+- [ ] P5-04 docs/metrics.md and docs/cleanroom.md
+- [ ] P5-05 docs/operations.md and README.md
+- [ ] P5-06 The 0.9.0 corrections
+- [ ] P5-07 The external links
+- [ ] P5-08 Release 0.9.1
+- [ ] P5-09 Phase 5 end: push and record the manual checks
+
+## Log
+
+(one entry per task, appended by implement)
