@@ -11,7 +11,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-04 sandbox.mjs run writes the genesis before the harness starts
 - [x] P0-05 The entry script waits for the ready file
 - [x] P0-06 Measure the genesis step against GENESIS_WAIT_MS
-- [ ] P0-07 Nothing is appended before the genesis
+- [x] P0-07 Nothing is appended before the genesis
 - [ ] P0-08 Credentials reach the engine by name
 - [ ] P0-09 stop --remove-home, and the integration step leaves no volume
 - [ ] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
@@ -93,3 +93,7 @@ Entry script: GENESIS_WAIT_MS export (60000, assumption comment above), fixed RE
 ### P0-06 — ef18704
 
 Measurement: before 60000 ms; after slowest run 545 ms (--genesis alone 137/157/192 min/median/max over 10 fresh repos; run-until-ready 235/522/545 over 5, fake docker, includes 250 ms poll); headroom ~110x. Default unchanged. No real engine measured. Manual check: NOT VERIFIED (human): time a real sandboxed run. docs/spikes/P0-06.md written. Doc-only task: ran pre-commit and plugin suite rather than the full verify.
+
+### P0-07 — 7e8dc44
+
+Added hasGenesis (reads only the first line), appendAfterGenesis (the only appendEntry call), makeDecide (exported; memoizes a seen genesis; returns the no-genesis refusal with body and record:false). startProxy refusals accept verdict.body and verdict.record:false. Log socket and proxy record append through appendAfterGenesis. Existing log-socket tests seed a genesis via seedGenesis(logPath) and their entry counts shifted by one. 13 new assertions. Constraint sandbox-append-after-genesis is now active and passes.
