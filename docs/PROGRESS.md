@@ -44,7 +44,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P3-09 policies.holdUnclassified and the hold before summarize
 - [x] P3-10 Phase 3 end: push and record the manual checks
 - [x] P4-01 rolesUsage takes a rule, and the manifest names it
-- [~] P4-02 One supersede rule in the metrics, and usage.superseded
+- [x] P4-02 One supersede rule in the metrics, and usage.superseded
 - [ ] P4-03 A zero-token model entry is not a request
 - [ ] P4-04 usage.unread
 - [ ] P4-05 A cost is called an estimate, and the comparison's header lines
@@ -240,3 +240,7 @@ Manual check: NOT VERIFIED (human), four checks:
 ### P4-01 — 6d795e0
 
 rolesUsage(entries, rule = "sum") in both copies (identical but the duplication comment); last-stop drops an entry a later one of the same session, agent spelling and data.first supersedes; unknown rule throws. kukulu_attest uses last-stop and writes usageRule after roles; verifier check 12 follows the manifest's rule (sum when absent; unknown rule fails with the text, no recount). buildBundle takes opts.usageRule. Existing key-order assertion updated. The v0-9-0 fixture untouched and still verifies. Docs: cleanroom.md manifest and check 12, mcp-tools kukulu_attest. Guard self-tests ran green.
+
+### P4-02 — 04ff39c
+
+countedRecords applies one rule to both sources and returns {records, superseded}; buildMetrics usage gains superseded after records (key order: source, records, superseded, chainHead). Existing tests adjusted (records need distinct first to both count). Docs: metrics.md paragraph, field table, Known limits bullet removed; mcp-tools kukulu_metrics; changelog Fixed line.
