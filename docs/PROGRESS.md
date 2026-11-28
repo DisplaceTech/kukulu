@@ -10,7 +10,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-03 node mcp/server.mjs --genesis, and one function for "a genesis is due"
 - [x] P0-04 sandbox.mjs run writes the genesis before the harness starts
 - [x] P0-05 The entry script waits for the ready file
-- [ ] P0-06 Measure the genesis step against GENESIS_WAIT_MS
+- [x] P0-06 Measure the genesis step against GENESIS_WAIT_MS
 - [ ] P0-07 Nothing is appended before the genesis
 - [ ] P0-08 Credentials reach the engine by name
 - [ ] P0-09 stop --remove-home, and the integration step leaves no volume
@@ -89,3 +89,7 @@ runSandbox: removes stale ready, starts container, polls inspect every RUNNING_P
 ### P0-05 — 5ed35c8
 
 Entry script: GENESIS_WAIT_MS export (60000, assumption comment above), fixed READY_POLL_MS 100, exported waitForReady, main(argv, {readyPath, waitMs, pollMs, bridgePort}). Interpretation: added bridgePort option for tests. Test driver renames process.argv[1] before importing so the script's entry check does not fire. Docs sandbox.md and operations.md updated. A heavily loaded machine can flake the 100 ms log-socket test (seen once, passes on rerun).
+
+### P0-06 — ef18704
+
+Measurement: before 60000 ms; after slowest run 545 ms (--genesis alone 137/157/192 min/median/max over 10 fresh repos; run-until-ready 235/522/545 over 5, fake docker, includes 250 ms poll); headroom ~110x. Default unchanged. No real engine measured. Manual check: NOT VERIFIED (human): time a real sandboxed run. docs/spikes/P0-06.md written. Doc-only task: ran pre-commit and plugin suite rather than the full verify.
