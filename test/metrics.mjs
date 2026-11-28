@@ -877,6 +877,13 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const out = spawnSync(process.execPath, [SCRIPT, floor, clean], { encoding: "utf8", cwd: ROOT }).stdout;
   ok(out.includes("A: 3 usage entries could not be read; its token and cost totals are a floor\n"), "the floor line is printed for a flight with unread entries");
   ok(!/^B: .*(could not be read|not recorded)/m.test(out), "no line for a flight with none");
+  const unattr = withUnread({ unparsed: null, error: 0, invalid: 0, unattributed: 2 });
+  const unattrOut = spawnSync(process.execPath, [SCRIPT, unattr, clean], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(!/could not be read/.test(unattrOut), "a flight whose only unread entries are unattributed prints no floor line");
+  const mixedUnread = withUnread({ unparsed: null, error: 1, invalid: 0, unattributed: 2 });
+  ok(spawnSync(process.execPath, [SCRIPT, mixedUnread, clean], { encoding: "utf8", cwd: ROOT }).stdout.includes("A: 1 usage entries could not be read;"), "the floor line counts unparsed, error and invalid, not unattributed");
+  const one = withUnread({ unparsed: 0, error: 0, invalid: 1, unattributed: null });
+  ok(spawnSync(process.execPath, [SCRIPT, one, clean], { encoding: "utf8", cwd: ROOT }).stdout.includes("A: 1 usage entries could not be read;"), "a flight with exactly one unread entry prints the floor line");
   const mixed = spawnSync(process.execPath, [SCRIPT, clean, old], { encoding: "utf8", cwd: ROOT }).stdout;
   ok(mixed.includes("B: usage entries that could not be read: not recorded\n") && !/^A: .*could not be read/m.test(mixed), "a 0.9.0 file prints usage entries that could not be read: not recorded");
 }

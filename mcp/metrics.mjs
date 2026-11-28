@@ -489,8 +489,8 @@ export function compareMetrics(a, b) {
     row("repeatRefusals", isObj(A.friction) && !("repeatRefusals" in A.friction) ? NOT_RECORDED : num(A, "friction", "repeatRefusals"), isObj(B.friction) && !("repeatRefusals" in B.friction) ? NOT_RECORDED : num(B, "friction", "repeatRefusals")),
   ];
 
-  // The usage entries that could not be read, summed over the reasons (a null counts as 0), or "not recorded" for a file that has no usage.unread.
-  const unreadSum = (m) => (isObj(m.usage) && isObj(m.usage.unread) ? Object.values(m.usage.unread).reduce((t, v) => t + (Number.isInteger(v) ? v : 0), 0) : NOT_RECORDED);
+  // The usage entries that could not be read, summed over unparsed, error and invalid (a null counts as 0; unattributed is not a read failure), or "not recorded" for a file that has no usage.unread.
+  const unreadSum = (m) => (isObj(m.usage) && isObj(m.usage.unread) ? ["unparsed", "error", "invalid"].reduce((t, k) => t + (Number.isInteger(m.usage.unread[k]) ? m.usage.unread[k] : 0), 0) : NOT_RECORDED);
   // the model the reviewer shares with the implementer, or null
   const sameModelOf = (m) => (typeof m.roles?.reviewer?.model === "string" && m.roles.reviewer.model === m.roles?.implementer?.model ? m.roles.reviewer.model : null);
   const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null, unread: unreadSum(m) });
