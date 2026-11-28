@@ -66,7 +66,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-08 Release 0.9.1
 - [x] P5-09 Phase 5 end: push and record the manual checks
 - [x] R1-01 The comparison's floor line counts unparsed, error and invalid only
-- [ ] R1-02 rolesUsage's last-stop key is tested in both copies
+- [x] R1-02 rolesUsage's last-stop key is tested in both copies
 - [ ] R1-03 survivorsReviewed false and the hold's twenty-entry cut are tested
 
 ## Log
@@ -345,3 +345,7 @@ Branch pushed to origin; final tree verified green (kukulu_verify, 5787 assertio
 ### R1-01 — 9def10a
 
 unreadSum in compareMetrics sums unparsed, error, invalid only. Tests added (3) in test/metrics.mjs; docs/metrics.md updated. Compare fixtures unchanged (they hold "not recorded"). No CHANGELOG line (existing one covers floor). Mutation h.unread > 1 killed by the exactly-one test (reasoned, not run via kukulu_mutate).
+
+### R1-02 — d691a4a
+
+Test-only. Added 5 assertions in test/attest.mjs usage-rule block with hand-built entries (sums 2+5=7 vs 5). Checked by hand-mutation: dropping each of session, role, first comparison in both copies (6 mutants) fails 2 assertions each; sources restored (git clean).
