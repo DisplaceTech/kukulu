@@ -19,7 +19,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-01 Three notes on the logger
 - [x] P1-02 A usage record's round is its stage's round
 - [x] P1-03 General-mode usage after an archive
-- [ ] P1-04 toolMs and longestToolMs in the usage record
+- [x] P1-04 toolMs and longestToolMs in the usage record
 - [ ] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
 - [ ] P1-06 Mutant counters
 - [ ] P1-07 kukulu_review_submit refuses a submission that hides survivors
@@ -129,3 +129,7 @@ stageAndRound reads stage and round from the open span (last start/end record wh
 ### P1-03 — 9d5876c
 
 Logger: general-mode write rule (a) docs/kukulu.json present or (b) state.archived.dir present with a role agent record or a session already in usage.jsonl; stageAndRound reads the archived state.json's timeline when the live state has none. Helpers archivedDir and knownSession. Docs: where-recorded rule and a clean-room Known limits bullet. 7 new assertions; existing general-mode ones unchanged.
+
+### P1-04 — 682b731
+
+USAGE_KEYS now seventeen; LEGACY_USAGE_KEYS (fifteen) accepted when neither new key is present; one-of-two names the missing key. Adapter computes the union and the longest of tool intervals (use row ts to first later result row; unanswered or untimed skipped). Fixture tool-waits.jsonl (47000/40000) with README. Existing assertions changed: test/metrics.mjs key list, example, agent-full and controller expected records; test/sandbox.mjs field list. test/attest.mjs unchanged (fifteen-key helper still valid). Docs metrics.md and cleanroom.md updated.
