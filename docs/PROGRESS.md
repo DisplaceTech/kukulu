@@ -63,7 +63,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-05 docs/operations.md and README.md
 - [x] P5-06 The 0.9.0 corrections
 - [x] P5-07 The external links
-- [ ] P5-08 Release 0.9.1
+- [x] P5-08 Release 0.9.1
 - [ ] P5-09 Phase 5 end: push and record the manual checks
 
 ## Log
@@ -330,3 +330,7 @@ Appendix B, searched across the eight files; no document changed (empty commit):
 ### P5-07 — 1293766
 
 23 distinct URLs fetched once each on 2026-11-28, all 200, none not checked; table in docs/spikes/P5-07.md. Corrected: routing.md plugin-subagent quote now cites the sub-agents page (it moved off plugins-reference); the vLLM row now says what the forum topic says (the v0.23.0 fix is only a related topic's title); the claude-code-router release sentence names v3.1.6 (found 2026-11-28) beside v3.1.1; llama-swap sentence links its example config. No cited fact replaced from memory.
+
+### P5-08 — ce92cce
+
+Version 0.9.1 in package.json, plugin.json, VERSION and the README badge; CHANGELOG [Unreleased] renamed to [0.9.1] - 2026-11-28, placeholder removed, lines added for C-12 and D-01..D-07, every built requirement cited (tested), no Breaking heading, finish-or-archive and run-agents-sync sentences present. No metrics fixture pinned the version. mcp-tools.md already matched the changed tools. docs/feedback/2026-11-26-project-h.md is absent, so no header edit.
