@@ -17,7 +17,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P0-10 KUKULU_PLUGIN_ROOT for a project's commands
 - [x] P0-11 Phase 0 end: push and record the manual checks
 - [x] P1-01 Three notes on the logger
-- [ ] P1-02 A usage record's round is its stage's round
+- [x] P1-02 A usage record's round is its stage's round
 - [ ] P1-03 General-mode usage after an archive
 - [ ] P1-04 toolMs and longestToolMs in the usage record
 - [ ] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
@@ -121,3 +121,7 @@ Manual check: NOT VERIFIED (human):
 ### P1-01 — 0bd4899
 
 usageFromClaudeCode builds a position Map and a last-row-by-requestId Map once; excludeMetrics(root) adds .kukulu/metrics/ to the exclude file when the directory is first created (handles a .git file via gitdir and commondir; failures ignored); comments reworded so the file holds no macron letter. Record for agent-full unchanged. test/cleanroom.mjs untouched (its assertions passed). Note: the logger's hash changes, so genesis recorded by 0.9.0 fails gate check 3 (already in the changelog).
+
+### P1-02 — 83166f3
+
+stageAndRound reads stage and round from the open span (last start/end record when a start); state.round no longer read. docs/metrics.md table and adapter text updated; changelog Fixed line. 3 new assertions; existing ones all consistent with span rounds.
