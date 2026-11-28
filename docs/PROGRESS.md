@@ -59,7 +59,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-01 local-runners.md: layouts, variables, templates and the smoke test
 - [x] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [x] P5-03 docs/sandbox.md
-- [~] P5-04 docs/metrics.md and docs/cleanroom.md
+- [x] P5-04 docs/metrics.md and docs/cleanroom.md
 - [ ] P5-05 docs/operations.md and README.md
 - [ ] P5-06 The 0.9.0 corrections
 - [ ] P5-07 The external links
@@ -300,3 +300,7 @@ local-runners.md: controller rule with the 22-swap/998 s/112 s numbers, Timeouts
 ### P5-03 — 9736bd6
 
 sandbox.md intro rewritten; added: image id note, post-archive refusal, Signing in (the 3 and 9 connection counts, interactive not opened, API key/local runner not tried), Filling the home volume (both ways), What a base image needed, A headless sandboxed flight, Recording a verdict (form, what it wrote, three cautions), What was seen working, and the five integration markers by name. Earlier tasks' sections kept. No code.
+
+### P5-04 — 2903522
+
+Audit found every SPEC 5.4 field, R-01..R-04, C-01 marker and C-02..C-04 already in metrics.md. Added three Known limits (headless ceiling leaves no record for the cut-off stage; a flight that neither ends nor halts has no METRICS.json while kukulu_metrics answers; thinking-model sentence). cleanroom.md: genesis order sentence under container+proxy, and the R6-03 ruling inside the heredoc rule's "!(" text; hold already stated. Test added for each. No fixture or guard change.
