@@ -327,6 +327,26 @@ for (const [value, got, label] of [
   eq(JSON.stringify(sync.session), JSON.stringify(three.session), "kukulu_agents_sync carries the same session");
 }
 
+// ---------------------------------------------------------------- a runner's effort level (P2-07)
+
+{
+  const A = (extra) => ({ a: { endpoint: "http://h:1", locality: "local", match: ["x/"], ...extra } });
+  await withRunners({ runners: A({ effort: "extreme" }) }, async ({ call }) => {
+    isError(await call("kukulu_config_show"), /runners\.a\.effort must be one of low, medium, high, xhigh, max$/, "runners.a.effort \"extreme\" is refused with the five levels");
+  });
+  const roles = { implementer: { model: "x/m", effort: "low" }, reviewer: { model: "y/n" } };
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    const cfg = await call("kukulu_config_show");
+    eq(cfg.roles.implementer.effort + "|" + cfg.roles.implementer.source.effort, "high|runner", "kukulu_config_show reports the role's effort and its source runner");
+    eq(cfg.effortDropped.implementer, "low", "the role's own effort is still listed in effortDropped");
+    like(cfg.table, /\| implementer \| kukulu-implementer \| x\/m \| a \| m \| none \| high \| model:global effort:runner \|/, "the routing table shows the runner's level with source effort:runner");
+    await call("kukulu_agents_sync");
+    eq(splitFrontmatter(readFile(repo, AGENT_FILE("implementer"))).frontmatter.effort, "high", "a role on a runner with effort gets effort: <level> in its agent file");
+    eq(splitFrontmatter(readFile(repo, AGENT_FILE("reviewer"))).frontmatter.effort, undefined, "a runner without effort renders no effort line");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: { ...A({ effort: "high" }), b: { endpoint: "http://h:2", locality: "local", match: ["y/"] } }, roles }) } });
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {

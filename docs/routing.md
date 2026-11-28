@@ -105,6 +105,7 @@ A runner is a place a model is served from. Runners live in the global file unde
 | `.activateTimeoutMs` | integer | Optional, at least 1000, default 1800000 ms (30 minutes, ⚠️ ASSUMPTION). How long a warm-up may take; refused when it is at or above the plugin's MCP tool-call limit (24 hours, set in `.mcp.json`) |
 | `.servedAs` | object | Optional. Model string to the non-empty id the runner is asked for |
 | `.tokenEnv` | string | Optional. The name of an environment variable (`/^[A-Z][A-Z0-9_]*$/`) holding the runner's token; only the name is ever read from config |
+| `.effort` | `low`, `medium`, `high`, `xhigh` or `max` | Optional. The effort level the generated agent files of every role on this runner carry (`effort:` in the file, `effort:runner` in the routing table's source column). A role's own `effort` is still dropped for a non-Anthropic model and listed in `effortDropped`; the runner's level replaces it. Without the key a role on the runner has no effort line. Not valid on the built-in runner |
 
 Resolution: a role's model is served by the built-in `anthropic` runner (endpoint `https://api.anthropic.com`, locality `remote`) when it is an Anthropic alias or a `claude-*` id. Otherwise the configured runner whose `match` entry is the longest prefix of the model string wins. To pin a model's identity, run `node scripts/model-identity.mjs <weights dir or files> [--image sha256:<digest>]` on the inference host, where the weights are, and paste its `weights:` line (and the image digest) into that runner's `identities` entry under the exact model string. The controller usually cannot read the weights, and hashing tens of gigabytes at every genesis would stall the server, so the digest is measured once, there. The script sorts the files by relative path, so the argument order does not matter, and it writes nothing.
 
@@ -173,7 +174,7 @@ Ollama's Anthropic-compatible endpoint (`/v1/messages`) does not support prompt 
 
 Prefix caching is off in some vLLM recipes, so a long flight against a vLLM runner can re-read its whole prompt every turn unless the recipe turns it on. Either way, prefill dominates long flights on a local runner, so keep task sizes small and the context window no larger than the work needs. The context cap belongs to the runner: set it there (vLLM's `--max-model-len`, Ollama's `num_ctx`); Kūkulu cannot set it from the client.
 
-`effort` is dropped for any model that is not a known Anthropic alias or a `claude-*` id (see "How routing works" above).
+`effort` is dropped for any model that is not a known Anthropic alias or a `claude-*` id (see "How routing works" above). A configured runner can carry its own level in its `effort` key (see [Runners](#runners)), and [local-runners.md](./local-runners.md) says what a local runner does with it.
 
 ## Starting points
 

@@ -1415,7 +1415,7 @@ function validateRolesBlock(roles, where, { allowPolicies = false } = {}) {
   }
 }
 
-const RUNNER_KEYS = ["endpoint", "locality", "match", "identities", "activate", "activateTimeoutMs", "servedAs", "tokenEnv"];
+const RUNNER_KEYS = ["endpoint", "locality", "match", "identities", "activate", "activateTimeoutMs", "servedAs", "tokenEnv", "effort"];
 const TOKEN_ENV = /^[A-Z][A-Z0-9_]*$/;
 const RUNNER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -1496,6 +1496,8 @@ function validateRunners(runners, where, limit = mcpTimeoutMs()) {
         }
       } else if (k === "tokenEnv") {
         if (typeof v !== "string" || !TOKEN_ENV.test(v)) throw new ToolError(`${where}.${name}.tokenEnv must be an environment variable name such as SPARK_TOKEN`);
+      } else if (k === "effort") {
+        if (!EFFORTS.includes(v)) throw new ToolError(`${where}.${name}.effort must be one of ${EFFORTS.join(", ")}`);
       }
     }
     const act = runnerActivation(block);
@@ -1644,6 +1646,9 @@ function resolveRouting() {
       throw new ToolError(`global config ${global.path} runners.${run.runner}.match entry '${prefix}' equals the model string '${model}', so no model id is left to ask the runner for; add a servedAs entry`);
     }
     const runnerSource = run.runner === "anthropic" ? "builtin" : run.runner === null ? "none" : "global";
+    // A configured runner's own level replaces the one dropped for its non-Anthropic model (SPEC A-06).
+    const runnerEffort = run.runner && run.runner !== "anthropic" ? runners[run.runner]?.effort : undefined;
+    if (runnerEffort !== undefined) { effort = runnerEffort; effortSource = "runner"; }
     roles[role] = { model, effort, ...run, source: { model: modelSource, effort: effortSource, runner: runnerSource } };
   }
 

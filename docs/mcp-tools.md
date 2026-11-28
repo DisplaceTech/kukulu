@@ -584,7 +584,7 @@ Release the flight that `origin/<base>` says was archived last, after a human ha
 
 Generate `.claude/agents/kukulu-<role>.md` for each of the four roles from the merged routing config. `/kukulu:go-flight` calls it once, before its loop; see [routing.md](./routing.md) for the full precedence.
 
-For a role whose runner is a configured one (neither the built-in `anthropic` runner nor no runner), the file's `model` is the role's served id; for every other role it is the model string as resolved. `kukulu_next`'s `model`, the routing table's `model` column and the genesis `roles` keep the model string.
+A role on a runner with an `effort` key gets that level as the file's `effort:` line. For a role whose runner is a configured one (neither the built-in `anthropic` runner nor no runner), the file's `model` is the role's served id; for every other role it is the model string as resolved. `kukulu_next`'s `model`, the routing table's `model` column and the genesis `roles` keep the model string.
 
 **Arguments:** none.
 
@@ -619,7 +619,7 @@ The merged routing config, read-only, with the source of every value.
 
 **Returns:** `{ globalConfig, globalConfigPath, profile, profileSource, projectOverride, permissionMode, permissionModeSource, roles, runners, effortDropped, agentsGenerated, agentsStale, permissionRule, archive, policies, policySources, table }`. `policies` is the resolved policy block with every key, layered default < global file < active profile < project, and `policySources` says which layer won each key (`default`, `global`, `profile:<name>` or `project`); `archive` stays beside it. `roles[role]` has `runner`, `endpoint`, `locality`, `activate`, `served`, `activateTimeoutMs` and `source.runner` as in `kukulu_agents_sync`, and `runners` is the validated `runners` map of the global file (`{}` when absent). `archive` is the resolved `policies.archive` (default `true`).
 
-Each role's `activate` is `none`, `warm` or `shape` (a runner's `activate` of `"shape"` warms the model exactly as `"warm"` does), also in the `table`.
+A role on a runner that has an `effort` key reports that level as its `effort` with source `runner`, and its own configured effort stays in `effortDropped`. Each role's `activate` is `none`, `warm` or `shape` (a runner's `activate` of `"shape"` warms the model exactly as `"warm"` does), also in the `table`.
 
 `session` is `{ baseUrl, aliases: { sonnet, opus, haiku }, model, notes }`, read from the server's own environment: `baseUrl` is the host (and port) of `ANTHROPIC_BASE_URL`, `aliases` the three `ANTHROPIC_DEFAULT_<ALIAS>_MODEL` variables, `model` `ANTHROPIC_MODEL`, each `null` when unset; no token variable is read. `notes` holds one line for each that applies: unmapped aliases behind a base URL that is not `api.anthropic.com`, a role routed to the `anthropic` runner behind such a base URL, and a reviewer on the implementer's model. It never refuses or halts, and is `null` when `KUKULU_SANDBOX` is set (the server then cannot see the harness's environment). `kukulu_agents_sync` returns the same `session`.
 
