@@ -23,5 +23,6 @@
     "slug": "v0-9-1",
     "dir": "docs/flights/v0-9-1",
     "at": "2026-11-28T17:23:00.683Z"
-  }
+  },
+  "breaking": false
 }
