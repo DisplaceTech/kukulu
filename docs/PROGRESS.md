@@ -60,7 +60,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-02 local-runners.md: the controller rule, permission mode, headless flights, effort and what was tried
 - [x] P5-03 docs/sandbox.md
 - [x] P5-04 docs/metrics.md and docs/cleanroom.md
-- [~] P5-05 docs/operations.md and README.md
+- [x] P5-05 docs/operations.md and README.md
 - [ ] P5-06 The 0.9.0 corrections
 - [ ] P5-07 The external links
 - [ ] P5-08 Release 0.9.1
@@ -304,3 +304,7 @@ sandbox.md intro rewritten; added: image id note, post-archive refusal, Signing 
 ### P5-04 — 2903522
 
 Audit found every SPEC 5.4 field, R-01..R-04, C-01 marker and C-02..C-04 already in metrics.md. Added three Known limits (headless ceiling leaves no record for the cut-off stage; a flight that neither ends nor halts has no METRICS.json while kukulu_metrics answers; thinking-model sentence). cleanroom.md: genesis order sentence under container+proxy, and the R6-03 ruling inside the heredoc rule's "!(" text; hold already stated. Test added for each. No fixture or guard change.
+
+### P5-05 — ae56b96
+
+operations.md: new sections The installed version (update command cited, 0.8.1 case) and Reviewing an archived flight (full prompt, REVIEW-independent.md, no kukulu_review_submit, no state change); the session-mode-overrides-agent-file sentence in both operations.md and README; README Upgrading to 0.9.1 with the nine points. Config rows, halts and leaves-behind lines already existed. Tests added.
