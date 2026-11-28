@@ -61,7 +61,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P5-03 docs/sandbox.md
 - [x] P5-04 docs/metrics.md and docs/cleanroom.md
 - [x] P5-05 docs/operations.md and README.md
-- [ ] P5-06 The 0.9.0 corrections
+- [x] P5-06 The 0.9.0 corrections
 - [ ] P5-07 The external links
 - [ ] P5-08 Release 0.9.1
 - [ ] P5-09 Phase 5 end: push and record the manual checks
@@ -308,3 +308,21 @@ Audit found every SPEC 5.4 field, R-01..R-04, C-01 marker and C-02..C-04 already
 ### P5-05 — ae56b96
 
 operations.md: new sections The installed version (update command cited, 0.8.1 case) and Reviewing an archived flight (full prompt, REVIEW-independent.md, no kukulu_review_submit, no state change); the session-mode-overrides-agent-file sentence in both operations.md and README; README Upgrading to 0.9.1 with the nine points. Config rows, halts and leaves-behind lines already existed. Tests added.
+
+### P5-06 — 73910c1
+
+Appendix B, searched across the eight files; no document changed (empty commit):
+1 sidechain rows: already correct (metrics.md says only the controller's Stop drops them)
+2 activeMs row: already correct (user/assistant rows with a timestamp)
+3 cost: already correct (no per-row cost, estimated from the rate table)
+4 one adapter copy: already correct (docs name a single adapter)
+5 API-error rows: already correct (zero-token entries kept in the record, left out of requests and reported)
+6 one summing rule: already correct (usageRule last-stop in metrics, cleanroom, mcp-tools)
+7 redaction order: already correct (docs say redacted, state no order)
+8 activateTimeoutMs validation site: already correct (docs state the endpoint requirement only)
+9 --models bound, restartRequired skip, served id: already correct
+10 metrics dir exclusion and emptying by kukulu_next: already correct (mcp-tools, architecture)
+11 feedback for measuring failures: already correct (only on calls that commit)
+12 six constraints: no live document says three
+13 controller cost from model names: already correct
+14 summarizer in general mode after archive: already correct (closeArchivedSpan paragraph)
