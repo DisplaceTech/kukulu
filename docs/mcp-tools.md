@@ -584,6 +584,8 @@ Release the flight that `origin/<base>` says was archived last, after a human ha
 
 Generate `.claude/agents/kukulu-<role>.md` for each of the four roles from the merged routing config. `/kukulu:go-flight` calls it once, before its loop; see [routing.md](./routing.md) for the full precedence.
 
+For a role whose runner is a configured one (neither the built-in `anthropic` runner nor no runner), the file's `model` is the role's served id; for every other role it is the model string as resolved. `kukulu_next`'s `model`, the routing table's `model` column and the genesis `roles` keep the model string.
+
 **Arguments:** none.
 
 **Does:**

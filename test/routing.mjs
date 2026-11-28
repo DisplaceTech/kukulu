@@ -255,6 +255,39 @@ for (const [value, got, label] of [
   });
 }
 
+// ---------------------------------------------------------------- the agent file names the served id (P2-05)
+
+{
+  const modelOf = (repo, role) => splitFrontmatter(readFile(repo, AGENT_FILE(role))).frontmatter.model;
+  const roles = {
+    planner: { model: "opus" },
+    implementer: { model: "spark/qwen38-27b" },
+    reviewer: { model: "spark/big-one" },
+    summarizer: { model: "nobody/knows" },
+  };
+  const runners = { spark: { ...RUNNERS_OK.spark, servedAs: { "spark/qwen38-27b": "spark/qwen38-27b" } }, "spark-big": { ...RUNNERS_OK["spark-big"], servedAs: { "spark/big-one": "custom-big" } } };
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_agents_sync");
+    eq(modelOf(repo, "reviewer"), "custom-big", "a servedAs entry is what the file names");
+    eq(modelOf(repo, "implementer"), "spark/qwen38-27b", "a servedAs entry mapping the model string to itself keeps the string");
+    eq(modelOf(repo, "planner"), "opus", "an Anthropic alias is unchanged");
+    eq(modelOf(repo, "summarizer"), "nobody/knows", "a model no runner matches is unchanged");
+    const n = await call("kukulu_next");
+    eq(n.model, "spark/qwen38-27b", "kukulu_next's model is still the model string");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners, roles }) } });
+  const plain = plannedRepo();
+  await withServer(plain, async ({ call }) => {
+    await call("kukulu_agents_sync");
+    eq(modelOf(plain, "implementer"), "qwen38-27b", "a role on spark/qwen38-27b with prefix spark/ renders model: qwen38-27b");
+    const file = AGENT_FILE("implementer");
+    writeFile(plain, file, readFile(plain, file).replace("model: qwen38-27b", "model: spark/qwen38-27b"));
+    ok((await call("kukulu_config_show")).agentsStale.includes("implementer"), "an agent file written with the prefixed string is reported stale");
+    const r = await call("kukulu_agents_sync");
+    eq(r.changed.join(",") + "|" + modelOf(plain, "implementer"), "implementer|qwen38-27b", "...and a sync rewrites it");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: RUNNERS_OK, roles }) } });
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {

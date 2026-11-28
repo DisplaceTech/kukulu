@@ -1676,7 +1676,10 @@ function yamlScalar(s) {
 function renderAgentFile(role, resolved, permissionMode) {
   const agent = pluginAgent(role);
   const fm = agent.frontmatter;
-  const lines = ["---", `name: kukulu-${role}`, `description: ${yamlScalar(fm.description)}`, `model: ${resolved.model}`];
+  // A role on a configured runner names the id the runner is asked for, so the warm probe, the shape probe and the stage's
+  // first request all use one id; an Anthropic alias, or a model no runner matches, keeps the string as given (SPEC A-04).
+  const named = resolved.runner && resolved.runner !== "anthropic" && resolved.served ? resolved.served : resolved.model;
+  const lines = ["---", `name: kukulu-${role}`, `description: ${yamlScalar(fm.description)}`, `model: ${named}`];
   if (resolved.effort !== undefined) lines.push(`effort: ${resolved.effort}`);
   lines.push(`permissionMode: ${permissionMode}`);
   if (fm.tools) lines.push(`tools: ${fm.tools}`);
