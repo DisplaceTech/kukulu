@@ -15,6 +15,7 @@ All notable changes to this plugin. Format follows
 
 ### Changed
 
+- The logger's active-time scan is linear in the transcript, and it excludes `.kukulu/metrics/` itself (R-06).
 - A clean-room flight whose genesis was written by 0.9.0 fails gate check 3 on 0.9.1, because `scripts/cleanroom-log.mjs` and `mcp/cleanroom.mjs` change; finish or archive it before updating. General-mode flights are not affected.
 - The container's entrypoint starts the harness only after the launcher's `ready` file appears (S-01).
 - Run `kukulu_agents_sync` after updating: a generated agent file now names the served id (A-04).

@@ -129,6 +129,50 @@ const withTranscript = (text) => {
   eq(d.stage, null, "a closed span gives stage null");
 }
 
+// ---------------------------------------------------------------- the logger's scan, exclusion and source (P1-01)
+
+{
+  // 3,000 requests, each a user row, an assistant row and a second assistant row of the same requestId: the first row is
+  // counted once, its active time runs to the last row of the request (3 s), so the sum is 3,000 x 3,000 ms. One
+  // attachment row sits among them (not a conversation row) and one assistant row has no requestId at second 54: it is a
+  // request of its own, 1 s after the assistant row before it.
+  const at = (sec) => new Date(Date.UTC(2026, 10, 14, 10, 0, 0) + sec * 1000).toISOString();
+  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const rows = [];
+  for (let i = 0; i < 3000; i++) {
+    rows.push({ type: "user", timestamp: at(10 * i), message: { role: "user", content: "x" } });
+    if (i === 3) rows.push({ type: "attachment", timestamp: at(10 * i + 1) });
+    rows.push({ type: "assistant", timestamp: at(10 * i + 2), requestId: `r${i}`, message: { model: "m-one", usage, content: [] } });
+    rows.push({ type: "assistant", timestamp: at(10 * i + 3), requestId: `r${i}`, message: { model: "m-one", usage, content: [] } });
+    if (i === 5) rows.push({ type: "assistant", timestamp: at(10 * i + 4), message: { model: "m-one", usage, content: [] } });
+  }
+  const file = withTranscript(`${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  const started = Date.now();
+  const d = stop(stopRepo(), { agent_transcript_path: file });
+  eq(d.activeMs, 3000 * 3000 + 1000, "a generated transcript of 3,000 requests gives the activeMs the rule gives");
+  eq(d.models["m-one"].requests, 3001, "...counting each requestId once and the row without one on its own");
+  ok(Date.now() - started < 20000, "...in well under the quadratic scan's time (" + (Date.now() - started) + " ms)");
+}
+{
+  const exclude = (repo) => readFile(repo, ".git/info/exclude").split("\n").filter((l) => l.trim() === ".kukulu/metrics/").length;
+  const run = (repo, cwd = repo) => runHook(LOGGER, { hook_event_name: "SubagentStop", agent_type: "kukulu-implementer", agent_transcript_path: FULL, session_id: "s-1", cwd }, { CLAUDE_PROJECT_DIR: cwd, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const repo = plannedRepo();
+  eq(exclude(repo), 0, "(setup) a planned repo's exclude file does not name the metrics directory");
+  run(repo);
+  eq(exclude(repo), 1, "the logger adds .kukulu/metrics/ to .git/info/exclude when it creates the directory");
+  run(repo);
+  eq(exclude(repo), 1, "...once: a second stop adds no second line");
+  eq(git(repo, ["status", "--porcelain", "--untracked-files=all"]).split("\n").filter((l) => l.includes("metrics")).length, 0, "...and git does not see the usage file");
+
+  const main = plannedRepo();
+  const tree = path.join(mkDir("kukulu-wt-"), "tree");
+  git(main, ["worktree", "add", "-q", "-b", "side", tree]);
+  run(main, tree);
+  eq(exclude(main), 1, "a worktree's exclude file is the common one");
+  ok(fs.existsSync(path.join(tree, ".kukulu", "metrics", "usage.jsonl")), "...and the worktree's usage file was written");
+}
+ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source holds no macron letter");
+
 // ---------------------------------------------------------------- general mode (P0-03)
 
 {
