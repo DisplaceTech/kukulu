@@ -31,7 +31,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [x] P2-05 The agent file names the served id
 - [x] P2-06 session: what the session will send
-- [~] P2-07 A runner's effort level
+- [x] P2-07 A runner's effort level
 - [ ] P2-08 Phase 2 end: push and record the manual checks
 - [ ] P3-01 permissions in the global file
 - [ ] P3-02 kukulu_agents_sync writes the allow list and the mode
@@ -178,3 +178,7 @@ renderAgentFile writes the served id as model for a role whose runner is neither
 ### P2-06 — c3ec672
 
 sessionInfo(r) reads ANTHROPIC_BASE_URL host/port, the three DEFAULT_*_MODEL aliases and ANTHROPIC_MODEL (no token variables) and builds the three kinds of notes; null under KUKULU_SANDBOX. Returned by config_show and agents_sync. go-flight prints the notes (markdownlint dislikes a code span with a trailing space, so the skill says prefixed with note: and a space). Tests set every ANTHROPIC_* variable explicitly through startServer env to isolate from the developer's session.
+
+### P2-07 — 3d7ce2a
+
+RUNNER_KEYS gains effort (validated against EFFORTS with the exact refusal text); resolveRouting replaces the dropped effort with the configured runner's level, source runner; the agent file and table follow. docs/routing.md runner table and effort paragraph, mcp-tools.md config_show and agents_sync. Manual check for Phase 2 (NOT VERIFIED, human): whether the harness actually sends the level to such a runner.
