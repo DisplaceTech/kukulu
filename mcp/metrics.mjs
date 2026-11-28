@@ -145,6 +145,7 @@ function treeOf(git) {
 export function usageFromChain(entries) {
   const list = Array.isArray(entries) ? entries : [];
   const records = [];
+  let unattributed = 0;
   for (const e of list) {
     if (!isObj(e) || e.kind !== "usage") continue;
     const named = typeof e.role === "string" ? /^kukulu[-:](planner|implementer|reviewer|summarizer)$/.exec(e.role) : null;
@@ -155,7 +156,10 @@ export function usageFromChain(entries) {
       role = named[1];
       agent = e.role;
     } else if (e.role === "session" && data.role === "controller") role = "controller";
-    else continue;
+    else {
+      unattributed += 1;
+      continue;
+    }
     const base = { v: METRICS_VERSION, harness: data.harness ?? "unknown", session: e.session ?? null, agent, role };
     if (typeof data.error === "string" && data.error) {
       records.push({ ...base, error: data.error.split("\n")[0] });
@@ -163,7 +167,7 @@ export function usageFromChain(entries) {
     }
     records.push(Object.fromEntries(USAGE_KEYS.map((k) => [k, k in base ? base[k] : (data[k] ?? null)])));
   }
-  return { records, chainHead: list.length && typeof list.at(-1)?.hash === "string" ? list.at(-1).hash : null };
+  return { records, chainHead: list.length && typeof list.at(-1)?.hash === "string" ? list.at(-1).hash : null, unattributed };
 }
 
 const TOKEN_KEYS = ["requests", "input", "output", "cacheRead", "cacheWrite"];
@@ -214,6 +218,21 @@ export function priceModels(models) {
     total += (m.input * r.input + m.output * r.output + m.cacheRead * r.cacheRead + m.cacheWrite * r.input * CACHE_WRITE_MULTIPLIER) / 1e6;
   }
   return Math.round(total * 1e6) / 1e6;
+}
+
+/**
+ * What could not be read, by reason (SPEC C-03): error-form records, records that are not and fail the schema, `usage.jsonl` lines
+ * that were not JSON and chain entries of an agent the metrics cannot place. A count the input does not carry is null.
+ */
+function unreadOf(usage) {
+  const list = Array.isArray(usage?.records) ? usage.records : [];
+  const isError = (r) => isObj(r) && "error" in r;
+  return {
+    unparsed: Number.isInteger(usage?.unparsed) ? usage.unparsed : null,
+    error: list.filter(isError).length,
+    invalid: list.filter((r) => !isError(r) && validateUsageRecord(r).length > 0).length,
+    unattributed: Number.isInteger(usage?.unattributed) ? usage.unattributed : null,
+  };
 }
 
 /**
@@ -336,7 +355,7 @@ export function buildMetrics(inputs = {}) {
     flight: i.flight ?? null,
     spec,
     harness: state && Array.isArray(state.harness) && state.harness.length ? state.harness : [{ name: "unknown", version: null }],
-    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, superseded: per.superseded, chainHead: usageIn.chainHead ?? null } : null,
+    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, superseded: per.superseded, unread: unreadOf(usageIn), chainHead: usageIn.chainHead ?? null } : null,
     mode: genesis ? (genesis.mode ?? "clean-room") : "general",
     enforcement: genesis ? ("enforcement" in genesis ? genesis.enforcement : "hook") : null,
     outcome: {
@@ -467,7 +486,9 @@ export function compareMetrics(a, b) {
     row("repeatRefusals", isObj(A.friction) && !("repeatRefusals" in A.friction) ? NOT_RECORDED : num(A, "friction", "repeatRefusals"), isObj(B.friction) && !("repeatRefusals" in B.friction) ? NOT_RECORDED : num(B, "friction", "repeatRefusals")),
   ];
 
-  const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null });
+  // The usage entries that could not be read, summed over the reasons (a null counts as 0), or "not recorded" for a file that has no usage.unread.
+  const unreadSum = (m) => (isObj(m.usage) && isObj(m.usage.unread) ? Object.values(m.usage.unread).reduce((t, v) => t + (Number.isInteger(v) ? v : 0), 0) : NOT_RECORDED);
+  const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null, unread: unreadSum(m) });
   const [ha, hb] = [head(A), head(B)];
   return {
     v: METRICS_VERSION,

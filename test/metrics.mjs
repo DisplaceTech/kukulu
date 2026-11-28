@@ -432,7 +432,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(build([opusRec(), rec("implementer", { "q-a": m(1, 1, 1) })]).totals.cost, null, "...and is null when one of them has no cost");
   eq(buildMetrics({}).totals.cost, null, "...or when no role has records");
   const ctl = build([rec("controller", { x: m(1, 10, 1) }, { session: "A" }), rec("controller", { x: m(2, 30, 2) }, { session: "A" }), rec("controller", { x: m(4, 5, 4) }, { session: "B" })]);
-  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, superseded: 0, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
+  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, superseded: 0, unread: { unparsed: null, error: 0, invalid: 0, unattributed: null }, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
   const rep = (source) => buildMetrics({ routing: route, usage: { source, chainHead: null, records: [rec("implementer", { x: m(1, 10, 1) }), rec("implementer", { x: m(3, 30, 3) })] } });
   eq(rep("usage.jsonl").roles.implementer.requests + "|" + rep("usage.jsonl").usage.records, "3|1", "in general mode a later record with the same session, agent and first supersedes the earlier one");
   eq(rep("chain").roles.implementer.requests + "|" + rep("chain").usage.records + "|" + rep("chain").usage.superseded, "3|1|1", "from the chain the same rule applies: a later stop of the same agent replaces the earlier one (P4-02)");
@@ -843,6 +843,42 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(only.roles.implementer.requests + "|" + JSON.stringify(only.roles.implementer.reported) + "|" + only.totals.missing.includes("implementer"), "0|[]|false", "a record whose only entry is zero-token gives requests 0 and reported [], and the role still has a usage");
   eq(only.roles.implementer.apiErrors + "|" + mixed.roles.implementer.apiErrors, "1|1", "apiErrors is unchanged by the rule");
   eq(mixed.totals.requests + "|" + only.totals.requests, "3|0", "totals.requests follows the roles");
+}
+
+{
+  const mm = (requests, input, output) => ({ requests, input, output, cacheRead: 0, cacheWrite: 0 });
+  const good = (role, extra = {}) => ({ v: 1, harness: "claude-code", session: `s-${role}`, agent: role === "controller" ? null : `kukulu-${role}`, role, stage: "implement", round: 0, models: { x: mm(1, 1, 1) }, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: null, ...extra });
+  const asErr = { v: 1, harness: "claude-code", session: "s-e", agent: "kukulu-planner", role: "planner", error: "ENOENT" };
+  const bad = good("reviewer", { round: -1 });
+  const fromBuild = buildMetrics({ usage: { source: "usage.jsonl", chainHead: null, unparsed: 1, records: [good("implementer"), asErr, bad] } });
+  eq(JSON.stringify(fromBuild.usage.unread), '{"unparsed":1,"error":1,"invalid":1,"unattributed":null}', "usage.jsonl with one unparsed line, one error record and one invalid record counts each, and unattributed is null");
+  const chain = (data, role) => ({ kind: "usage", role, session: "s-x", data });
+  const entries = [chain(good("implementer"), "kukulu-implementer"), chain({ error: "boom" }, "kukulu-planner"), chain({ ...good("reviewer"), round: -1 }, "kukulu-reviewer"), chain(good("implementer"), "kukulu-someone-else")];
+  const fromChain = buildMetrics({ usage: { source: "chain", ...usageFromChain(entries) } });
+  eq(JSON.stringify(fromChain.usage.unread), '{"unparsed":null,"error":1,"invalid":1,"unattributed":1}', "a chain with an error entry, an invalid one and one of another agent counts each, and unparsed is null");
+  eq(JSON.stringify(buildMetrics({ usage: { source: "chain", records: [] } }).usage.unread), '{"unparsed":null,"error":0,"invalid":0,"unattributed":null}', "an input without the counts gives null for them");
+
+  // through the server: a corrupt usage.jsonl line is counted, not dropped silently
+  const repo = plannedRepo({ config: { verify: ["true"] } });
+  writeFile(repo, ".kukulu/metrics/usage.jsonl", [JSON.stringify(good("implementer")), "{not json", "also not json"].join("\n") + "\n");
+  await withServer(repo, async ({ call }) => {
+    const m = await call("kukulu_metrics");
+    eq(JSON.stringify(m.usage.unread), '{"unparsed":2,"error":0,"invalid":0,"unattributed":null}', "kukulu_metrics counts the lines of usage.jsonl that did not parse");
+  });
+
+  // the comparison: a floor line for unread entries, nothing for none, not recorded for an older file
+  const SCRIPT = path.join(ROOT, "scripts", "compare-flights.mjs");
+  const FIXDIR = path.join(ROOT, "test", "fixtures", "metrics");
+  const base = JSON.parse(fs.readFileSync(path.join(FIXDIR, "a.METRICS.json"), "utf8"));
+  const withUnread = (unread) => writeFile(mkDir("kukulu-cmp-"), "METRICS.json", JSON.stringify({ ...base, usage: { ...(base.usage ?? { source: "chain", records: 0, chainHead: null }), unread } }));
+  const floor = withUnread({ unparsed: 2, error: 1, invalid: 0, unattributed: null });
+  const clean = withUnread({ unparsed: 0, error: 0, invalid: 0, unattributed: 0 });
+  const old = path.join(FIXDIR, "b.METRICS.json");
+  const out = spawnSync(process.execPath, [SCRIPT, floor, clean], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(out.includes("A: 3 usage entries could not be read; its token and cost totals are a floor\n"), "the floor line is printed for a flight with unread entries");
+  ok(!/^B: .*(could not be read|not recorded)/m.test(out), "no line for a flight with none");
+  const mixed = spawnSync(process.execPath, [SCRIPT, clean, old], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(mixed.includes("B: usage entries that could not be read: not recorded\n") && !/^A: .*could not be read/m.test(mixed), "a 0.9.0 file prints usage entries that could not be read: not recorded");
 }
 
 finish();

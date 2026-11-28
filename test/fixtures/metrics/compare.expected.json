@@ -11,7 +11,8 @@
       ],
       "plugin": "0.9.0",
       "mode": "general",
-      "specSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "specSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "unread": "not recorded"
     },
     "b": {
       "flight": "flight-b",
@@ -23,7 +24,8 @@
       ],
       "plugin": "0.9.0",
       "mode": "clean-room",
-      "specSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "specSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "unread": "not recorded"
     },
     "sameSpec": false
   },

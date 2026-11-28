@@ -648,7 +648,7 @@ A role on a runner that has an `effort` key reports that level as its `effort` w
 
 The flight's metrics object, computed now from what is on disk. It writes nothing and makes no commit.
 
-A role agent that stopped more than once is counted by its last stop in both modes (the same rule the attestation bundle's `usageRule` names), and `usage.superseded` says how many records a later stop replaced.
+`usage.unread` counts the usage entries that could not be read, by reason (`unparsed`, `error`, `invalid`, `unattributed`), so a total that is a floor can be told from one that is not. A role agent that stopped more than once is counted by its last stop in both modes (the same rule the attestation bundle's `usageRule` names), and `usage.superseded` says how many records a later stop replaced.
 
 **Arguments:** none.
 

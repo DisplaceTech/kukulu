@@ -34,6 +34,11 @@ function headerLine(tag, h) {
 function render(c) {
   const lines = [headerLine("A", c.header.a), headerLine("B", c.header.b)];
   if (!c.header.sameSpec) lines.push("the two flights were built from different specs; the comparison below is not like for like");
+  // A side that could not read some of its usage entries has totals that are a floor; a 0.9.0 file never said.
+  for (const [tag, h] of [["A", c.header.a], ["B", c.header.b]]) {
+    if (typeof h.unread === "number" && h.unread > 0) lines.push(`${tag}: ${h.unread} usage entries could not be read; its token and cost totals are a floor`);
+    else if (h.unread === "not recorded") lines.push(`${tag}: usage entries that could not be read: not recorded`);
+  }
   lines.push("");
   for (const [key, title] of Object.entries(TITLES)) {
     lines.push(title);

@@ -1,6 +1,8 @@
 A: flight-a  harness claude-code 2.0.0  plugin 0.9.0  general  spec aaaaaaaaaaaa
 B: flight-b  harness claude-code 2.0.1  plugin 0.9.0  clean-room  spec bbbbbbbbbbbb
 the two flights were built from different specs; the comparison below is not like for like
+A: usage entries that could not be read: not recorded
+B: usage entries that could not be read: not recorded
 
 Outcome
   verdict          APPROVED  APPROVED  =

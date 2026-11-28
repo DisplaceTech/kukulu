@@ -118,6 +118,10 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `spec.title`, `spec.sha256` | the first heading of `docs/SPEC.md` and the SHA-256 of that file |
 | `harness[].name`, `harness[].version` | `state.harness`, else `[{ name: "unknown", version: null }]` |
 | `usage.source`, `usage.records`, `usage.superseded`, `usage.chainHead` | where the usage records were read from (`chain` or `usage.jsonl`), how many were summed after the rules below, how many role-agent records a later stop of the same agent replaced (the controller's earlier records are not counted in it), and the chain's head hash; `null` without usage input |
+| `usage.unread.unparsed` | the lines of `usage.jsonl` that are not JSON; `null` when the source is the chain |
+| `usage.unread.error` | the records in the error form (a transcript that could not be read) |
+| `usage.unread.invalid` | the records that are not in the error form and fail the record schema |
+| `usage.unread.unattributed` | the chain's `usage` entries whose role is neither a role agent's nor the controller's; `null` for `usage.jsonl` |
 | `mode`, `enforcement` | the genesis entry's `mode` (default `clean-room`) and `enforcement` (default `hook` for a genesis written before 0.8.0); `general` and `null` without a genesis |
 | `outcome.verdict`, `outcome.halted` | `state.verdict`, `state.halted` |
 | `outcome.reviews` | the length of `state.rounds` |
@@ -174,6 +178,7 @@ Reading a role's time: `activeSeconds` is the wait on the model, `toolSeconds` t
 - A role with no usage record prints `not recorded` in its usage rows (its model, runner and family keep their values), and has no difference.
 - A total that leaves a role out prints `<value> partial (<roles> not recorded)`, so two flights are never compared on totals that silently differ in coverage.
 - When the two spec hashes differ, or either is missing, the line `the two flights were built from different specs; the comparison below is not like for like` follows the two header lines.
+- After the header lines (and the different-specs line), a flight with unread usage entries gets `<A|B>: <n> usage entries could not be read; its token and cost totals are a floor` (the sum of `usage.unread`'s counts), and a file with no `usage.unread` (written before 0.9.1) gets `<A|B>: usage entries that could not be read: not recorded`. A flight with none gets no line.
 
 `--trees <dir-a> <dir-b>` adds a sixth section, `Trees`, for the two flights' result trees. Each tree is walked in sorted order, skipping directories named `.git`, `node_modules` and `target`, and a file is read when its extension is one of the similarity languages (the same map as `kukulu_similarity` uses by default) and it holds no NUL byte. The section lists the number of files and lines per tree with the difference, then one row per similarity metric (`scorePair` with its own default parameters) to four decimals. With `--json` the object gains `trees: { a: { files, lines }, b: { files, lines }, similarity: { <metric>: <score> } }`.
 

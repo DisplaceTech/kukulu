@@ -25,6 +25,7 @@ All notable changes to this plugin. Format follows
 - The headless ceiling is lifted in the sandbox and in `.claude/settings.local.json`, and `session.headlessCeiling` reports it (U-02).
 - The fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row is refused and halts the flight (U-03).
 - A stage offered three times in one round with nothing done halts the flight (U-04).
+- `usage.unread` counts the usage entries that could not be read, by reason, and the comparison says when totals are a floor (C-03).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

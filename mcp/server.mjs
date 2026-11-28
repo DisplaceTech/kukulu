@@ -4190,7 +4190,7 @@ function metricsInputs() {
     }
   }
   // A clean-room flight's usage comes only from the signed chain, never from usage.jsonl (SPEC B-05).
-  let usage = { source: "usage.jsonl", chainHead: null, records: parsed(P.usage) };
+  let usage = { source: "usage.jsonl", chainHead: null, records: parsed(P.usage), unparsed: lines(P.usage).length - parsed(P.usage).length };
   let genesis = null;
   if (state.cleanroom?.genesis) {
     genesis = { mode: "clean-room", enforcement: null };
