@@ -2297,6 +2297,23 @@ eq(LANGUAGES.join(","), "rust,c,cpp,go,python,javascript,typescript,java,php", "
   }, { env });
 }
 
+{
+  const probe = mkFakeProbe();
+  probe.answers([{ ok: true, status: 200, ms: 12, reported: "q" }]);
+  const marker = "TOKEN-MARKER-5d1e0b";
+  const cfgPath = writeFile(mkDir("kukulu-cfg-"), "global.json", JSON.stringify({ runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "shape", tokenEnv: "SPARK_TOKEN" } }, roles: { planner: { model: "spark/q" } } }));
+  const repo = cleanroomRepo();
+  const env = { KUKULU_CONFIG: cfgPath, KUKULU_RUNNER_PROBE: probe.script, SPARK_TOKEN: marker };
+  await withServer(repo, ({ call }) => call("kukulu_agents_sync"), { env });
+  await live(repo, async ({ call }) => {
+    const n = await call("kukulu_next");
+    ok(n.activation.shape?.ok === true, "(setup) a shape runner's first stage records its shape check");
+    const start = logOf(repo).filter((e) => e.kind === "stage" && e.data.event === "start").at(-1);
+    eq(Object.keys(start.data.activate).join(","), "runner,served,reported,ms", "the clean-room start entry's activate keys are runner, served, reported, ms and nothing else");
+    ok(!JSON.stringify(logOf(repo)).includes(marker) && !readFile(repo, ".kukulu/state.json").includes(marker), "...and no token value reaches the chain or the state");
+  }, { env });
+}
+
 // ---------------------------------------------------------------- node mcp/server.mjs --genesis (P0-03)
 
 {

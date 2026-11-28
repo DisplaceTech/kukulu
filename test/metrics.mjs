@@ -775,4 +775,15 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(compareMetrics(fresh, fresh).sections.friction.map((r) => r.label).filter((l) => /^(verifyFailures|mutants)/.test(l)).join(","), "verifyFailures,mutantsRun,mutantsSurvived", "the rows follow verifyFailures");
 }
 
+{
+  const tl = [
+    { event: "start", stage: "plan", round: 0, at: "2026-11-27T10:00:00.000Z" },
+    { event: "end", stage: "plan", round: 0, at: "2026-11-27T10:01:00.000Z" },
+    { event: "activate", stage: "implement", round: 0, runner: "spark", served: "s", reported: "s", ms: 10000, ok: true, shape: { ok: true, toolUse: true, delivered: true, ms: 4000, checkedAgainst: "Claude Code 2.1.332" }, at: "2026-11-27T10:01:14.000Z" },
+    { event: "activate", stage: "implement", round: 0, runner: "spark", served: "s", reported: "s", ms: 2000, ok: true, at: "2026-11-27T10:02:00.000Z" },
+  ];
+  const w = buildMetrics({ state: { timeline: tl }, now: "2026-11-27T10:03:00.000Z" }).wall;
+  eq(JSON.stringify(w.activateSeconds), '{"spark":16}', "wall.activateSeconds adds a record's shape.ms");
+}
+
 finish();

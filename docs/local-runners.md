@@ -49,6 +49,8 @@ The proxy's own readiness timeout (llama-swap's `healthCheckTimeout`, the second
 
 With `activate: "warm"`, `kukulu_next` sends one one-token request before the stage and waits for the answer. The wait is recorded in the timeline, in the result's `activation`, in `kukulu_status`'s `activateSeconds` and in `METRICS.json`'s `wall.activateSeconds`, and `go-flight` prints `runner <name>: <served> ready in <seconds> s`. With `activate: "none"` the load hides inside the first request of the stage, and that request's time inflates the role's `activeMs`.
 
+With `activate: "shape"` the call also sends, once per runner and served id in a flight, one request shaped like the harness's own (a system prompt, a system-role message after a user message, list content and one tool) and checks that the runner accepted it and, when it called the tool, returned the value it was given. Its wait is part of the activation. The limit that check cannot remove is that the shape is a copy of what one harness release sent, with text items only; the smoke test with the real harness below is what proves a runner.
+
 One limit this cannot remove: the warm-up proves the runner answered the request it was sent, not that no other model was loaded between that answer and the stage's first request. In a clean-room flight the chain records both the id asked for and the id the runner reported.
 
 ## A smoke test before a flight

@@ -98,7 +98,7 @@ function wallOf(timeline, nowText) {
   for (const s of spans) stageMs[s.stage] = (stageMs[s.stage] ?? 0) + s.ms;
   const stageSeconds = Object.fromEntries(Object.entries(stageMs).map(([k, v]) => [k, secs(v)]));
   const activateMs = {};
-  for (const r of records) if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) activateMs[r.runner] = (activateMs[r.runner] ?? 0) + r.ms;
+  for (const r of records) if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) activateMs[r.runner] = (activateMs[r.runner] ?? 0) + r.ms + (isObj(r.shape) && Number.isFinite(r.shape.ms) ? r.shape.ms : 0);
   const activateSeconds = Object.fromEntries(Object.entries(activateMs).map(([k, v]) => [k, secs(v)]));
   const sum = (o) => Object.values(o).reduce((t, v) => t + v, 0);
   return { startedAt, endedAt, seconds, stageSeconds, activateSeconds, idleSeconds: seconds - sum(stageSeconds) - sum(activateSeconds) };

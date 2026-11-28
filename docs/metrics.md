@@ -126,7 +126,7 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `wall.startedAt`, `wall.endedAt` | the first and the last record of `state.timeline` (`endedAt` is the time of the call while a span is open) |
 | `wall.seconds` | `wall.endedAt` minus `wall.startedAt`, in whole seconds |
 | `wall.stageSeconds.<stage>` | the timeline's spans (a `start` closed by the next `end`) summed per stage; an `activate` record is not a span |
-| `wall.activateSeconds.<runner>` | the `ms` of the timeline's successful `activate` records, summed per runner, in whole seconds |
+| `wall.activateSeconds.<runner>` | the `ms` of the timeline's successful `activate` records, plus the `shape.ms` of the shape probe when the record has one, summed per runner, in whole seconds |
 | `wall.idleSeconds` | `wall.seconds` minus the stage seconds and the activate seconds |
 | `rounds[].round`, `rounds[].findings`, `rounds[].sources`, `rounds[].verdict`, `rounds[].nonConverging` | the matching entry of `state.rounds` (`findings` is its `fixTasks`, `sources` its object of finding sources) |
 | `rounds[].implementSeconds`, `rounds[].reviewSeconds` | the `implement` and `review` spans of the timeline round before it (review round N reviews the build of round N - 1); `null` when there is none |

@@ -254,7 +254,7 @@ printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-
  * A fake runner probe for the activation tests: a directory holding `probe.mjs`, to be named by
  * `KUKULU_RUNNER_PROBE`. Each run appends its argv as one JSON line to `<dir>/calls.jsonl` and prints the next
  * entry of `<dir>/answers.json` as one line (the last entry repeats), exiting 0 when that entry's `ok` is true and
- * 1 otherwise. Returns `{ script, dir, answers(list), calls() }`; `answers` replaces the list, `calls()` reads the argv lines.
+ * 1 otherwise. A run whose arguments include `--shape` answers from `<dir>/shape.json` instead, with a counter of its own. Returns `{ script, dir, answers(list), shapeAnswers(list), calls() }`; `answers` and `shapeAnswers` replace their lists, `calls()` reads the argv lines.
  */
 export function mkFakeProbe() {
   const dir = mkDir("kukulu-fake-probe-");
@@ -265,9 +265,11 @@ export function mkFakeProbe() {
     'import { fileURLToPath } from "node:url";',
     'const here = path.dirname(fileURLToPath(import.meta.url));',
     'const calls = path.join(here, "calls.jsonl");',
-    'const n = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\\n").filter(Boolean).length : 0;',
+    'const prior = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l)) : [];',
+    'const shaped = process.argv.includes("--shape");',
+    'const n = prior.filter((c) => c.includes("--shape") === shaped).length;',
     'fs.appendFileSync(calls, JSON.stringify(process.argv.slice(2)) + "\\n");',
-    'const answers = JSON.parse(fs.readFileSync(path.join(here, "answers.json"), "utf8"));',
+    'const answers = JSON.parse(fs.readFileSync(path.join(here, shaped ? "shape.json" : "answers.json"), "utf8"));',
     'const a = answers[Math.min(n, answers.length - 1)];',
     'console.log(JSON.stringify(a));',
     'process.exit(a.ok ? 0 : 1);',
@@ -277,9 +279,12 @@ export function mkFakeProbe() {
     script,
     dir,
     answers: (list) => fs.writeFileSync(path.join(dir, "answers.json"), JSON.stringify(list)),
+    // The answers to runs that carry --shape, with a counter of their own; the last one repeats.
+    shapeAnswers: (list) => fs.writeFileSync(path.join(dir, "shape.json"), JSON.stringify(list)),
     calls: () => (fs.existsSync(path.join(dir, "calls.jsonl")) ? fs.readFileSync(path.join(dir, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
   probe.answers([{ ok: true, status: 200, ms: 1500, reported: "qwen38-27b" }]);
+  probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles", "text-items", "delivery"] }]);
   return probe;
 }
 

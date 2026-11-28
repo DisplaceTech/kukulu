@@ -1345,7 +1345,64 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
     setState(repo, { timeline: [{ event: "start", stage: "plan", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
     await withServer(repo, async ({ call }) => {
       const n = await call("kukulu_next");
-      eq(probe.calls().length + "|" + probe.calls()[0][2] + "|" + probe.calls()[0][3] + "|" + events(timelineOf(repo)) + "|" + (n.activation?.served ?? null), "1|--warm|qwen38-27b|start plan, end plan, activate, start implement|qwen38-27b", label);
+      eq(probe.calls().filter((c) => c.includes("--warm")).length + "|" + probe.calls()[0][2] + "|" + probe.calls()[0][3] + "|" + events(timelineOf(repo)) + "|" + (n.activation?.served ?? null), "1|--warm|qwen38-27b|start plan, end plan, activate, start implement|qwen38-27b", label);
+    }, { env });
+  }
+  // the shape check (P2-03)
+  const shapeCalls = (probe) => probe.calls().filter((c) => c.includes("--shape")).length;
+  const openPlan = (repo) => setState(repo, { timeline: [{ event: "start", stage: "plan", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+  const feedbackOf = (repo) => (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      const rec = timelineOf(repo).find((r) => r.event === "activate");
+      eq(Object.keys(rec.shape).join(",") + "|" + rec.shape.ok + "|" + rec.shape.toolUse + "|" + rec.shape.delivered + "|" + rec.shape.ms + "|" + rec.shape.checkedAgainst, "ok,toolUse,delivered,ms,checkedAgainst|true|true|true|800|Claude Code 2.1.332", "an accepted, delivered shape is recorded on the activate record");
+      eq(JSON.stringify(n.activation.shape), JSON.stringify(rec.shape), "...and on the result's activation");
+      eq(rec.ms, 1500, "the record's ms stays the warm wait");
+      eq(shapeCalls(probe), 1, "(setup) one shape probe so far");
+      const st = await call("kukulu_status");
+      eq(st.activateSeconds.spark, 2, "activateSeconds includes shape.ms (1500 + 800 ms)");
+      await call("kukulu_next");
+      eq(shapeCalls(probe), 1, "the next stage on the same runner and id runs no second shape probe");
+    }, { env });
+    const other = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "shape", servedAs: { "spark/qwen38-27b": "another-id" } } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      eq(shapeCalls(probe), 2, "a different served id runs one");
+    }, { env: { ...env, KUKULU_CONFIG: other } });
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: false, delivered: null, stop: "end_turn", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    const notes = feedbackOf(repo).filter((e) => e.category === "runner-shape");
+    eq(notes.length + "|" + notes[0]?.message, "1|runner spark accepted the harness's request shape for qwen38-27b but its reply held no tool call (stop: end_turn). A stage needs tool calls; run the smoke test in docs/local-runners.md before a long flight.", "toolUse false writes one runner-shape feedback entry with the text");
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: null, delivered: null, stop: "max_tokens", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    eq(feedbackOf(repo).filter((e) => e.category === "runner-shape").length, 0, "toolUse null writes none");
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "warm" });
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    eq(shapeCalls(probe) + "|" + ("shape" in timelineOf(repo).find((r) => r.event === "activate")), "0|false", "a warm runner never runs the shape probe");
+  }
+  {
+    const tasks = [T("P0-01", ["package.json"]), T("P0-02", ["docs/"]), T("P1-01", ["src/api/a.txt"], { stream: "api" }), T("P1-02", ["src/ui/a.txt"], { stream: "ui" })];
+    const { repo, probe, env } = await warm({ activate: "shape" }, { tasks });
+    markTasks(repo, { "P0-01": "x", "P0-02": "x" });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: serial tasks done"]);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq((n.streams ?? []).length + "|" + shapeCalls(probe), "2|1", "a wave checks once");
     }, { env });
   }
   {

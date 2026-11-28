@@ -27,7 +27,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-09 Phase 1 end: push and record the manual check
 - [x] P2-01 runner-probe.mjs --shape
 - [x] P2-02 activate: "shape"
-- [ ] P2-03 The shape check in kukulu_next
+- [~] P2-03 The shape check in kukulu_next
 - [ ] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [ ] P2-05 The agent file names the served id
 - [ ] P2-06 session: what the session will send

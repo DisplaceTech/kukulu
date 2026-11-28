@@ -2507,7 +2507,7 @@ function status() {
   out.counters = readCounters();
   out.activateSeconds = {};
   for (const r of out.timeline) {
-    if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) out.activateSeconds[r.runner] = (out.activateSeconds[r.runner] ?? 0) + r.ms;
+    if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) out.activateSeconds[r.runner] = (out.activateSeconds[r.runner] ?? 0) + r.ms + (Number.isFinite(r.shape?.ms) ? r.shape.ms : 0);
   }
   for (const k of Object.keys(out.activateSeconds)) out.activateSeconds[k] = Math.round(out.activateSeconds[k] / 1000);
   return out;
@@ -4913,6 +4913,9 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
       if (activation.reported !== null && normal(activation.reported) !== normal(activation.served)) {
         appendFeedback("controller", `runner ${activation.runner} answered as ${activation.reported} when asked for ${activation.served} (stage ${activation.stage}, round ${activation.round}); the chain keeps both`, "runner-drift", "auto");
       }
+      if (activation.shape?.toolUse === false) {
+        appendFeedback("controller", `runner ${activation.runner} accepted the harness's request shape for ${activation.served} but its reply held no tool call (stop: ${activation.shapeStop ?? "none"}). A stage needs tool calls; run the smoke test in docs/local-runners.md before a long flight.`, "runner-shape", "auto");
+      }
       const earlier = timeline.filter((r) => r.event === "activate" && r.ok === true && r.stage === activation.stage).at(-1);
       if (earlier && earlier.served !== activation.served) {
         appendFeedback("controller", `the ${ROLE_OF_STAGE[activation.stage]} was served as ${earlier.served} at an earlier activation and is ${activation.served} now (runner ${activation.runner}); the routing changed mid-flight`, "runner-drift", "auto");
@@ -4956,7 +4959,7 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
 
 /** The timeline's activate record: the warm-up, between the span that ended and the one that starts. */
 function activationRecord(a) {
-  return { event: "activate", stage: a.stage, round: a.round, runner: a.runner, served: a.served, reported: a.reported, ms: a.ms, ok: !a.error, at: a.afterAt };
+  return { event: "activate", stage: a.stage, round: a.round, runner: a.runner, served: a.served, reported: a.reported, ms: a.ms, ok: !a.error, ...(a.shape ? { shape: a.shape } : {}), at: a.afterAt };
 }
 
 // The follow-up listing only decorates a halt's reason, so its wait is fixed, not a tunable.
@@ -4965,7 +4968,7 @@ const RUNNER_LIST_TIMEOUT_MS = 10000;
 /** One run of the probe script for a role's runner, through spawnSync; the last JSON line it printed, or a failure of our own making. */
 function runProbe(e, mode, timeoutMs) {
   const probePath = envVar("RUNNER_PROBE") || path.join(PLUGIN_ROOT, "scripts", "runner-probe.mjs");
-  const args = [probePath, "--endpoint", e.endpoint, ...(mode === "warm" ? ["--warm", e.served] : ["--models"]), "--timeout-ms", String(timeoutMs), ...(e.tokenEnv ? ["--token-env", e.tokenEnv] : [])];
+  const args = [probePath, "--endpoint", e.endpoint, ...(mode === "warm" ? ["--warm", e.served] : mode === "shape" ? ["--shape", e.served] : ["--models"]), "--timeout-ms", String(timeoutMs), ...(e.tokenEnv ? ["--token-env", e.tokenEnv] : [])];
   const started = Date.now();
   const r = spawnSync(process.execPath, args, { encoding: "utf8", timeout: timeoutMs + RUNNER_BACKSTOP_MS, env: process.env });
   let line = null;
@@ -4990,6 +4993,21 @@ function activateRunner(role) {
   if (!e || !e.runner || e.runner === "anthropic" || (e.activate !== "warm" && e.activate !== "shape")) return null;
   const line = runProbe(e, "warm", e.activateTimeoutMs);
   const base = { runner: e.runner, served: e.served, reported: line.ok ? (line.reported ?? null) : null, ms: Number.isFinite(line.ms) ? line.ms : 0 };
+  if (line.ok && e.activate === "shape") {
+    // The shape check runs once per runner and served id in a flight, and again after a check that did not pass (SPEC A-03).
+    const timeline = Array.isArray(loadState().timeline) ? loadState().timeline : [];
+    const done = timeline.some((r) => r.event === "activate" && r.runner === e.runner && r.served === e.served && r.shape?.ok === true && r.shape.delivered !== false);
+    if (!done) {
+      const sh = runProbe(e, "shape", e.activateTimeoutMs);
+      if (sh.ok === true && sh.delivered !== false) {
+        return {
+          ...base,
+          shape: { ok: true, toolUse: sh.toolUse ?? null, delivered: sh.delivered ?? null, ms: Number.isFinite(sh.ms) ? sh.ms : 0, checkedAgainst: sh.checkedAgainst ?? null },
+          shapeStop: typeof sh.stop === "string" ? sh.stop : null,
+        };
+      }
+    }
+  }
   if (line.ok) return base;
   const error = String(line.error ?? "the runner did not answer");
   const list = runProbe(e, "models", Math.min(e.activateTimeoutMs, RUNNER_LIST_TIMEOUT_MS));
@@ -5056,8 +5074,8 @@ function next() {
     const beforeAt = new Date().toISOString();
     const a = activateRunner(ROLE_OF_STAGE[res.stage]);
     if (a) {
-      const { reason, ...shown } = a;
-      activation = { ...shown, stage: res.stage, round: res.round, beforeAt, afterAt: new Date().toISOString() };
+      const { reason, shapeStop, ...shown } = a;
+      activation = { ...shown, shapeStop, stage: res.stage, round: res.round, beforeAt, afterAt: new Date().toISOString() };
       if (a.error) {
         // The stage does not start: the answer is the halt, shaped as nextDecision's own halts are.
         res = nextDecision(reason);
@@ -5915,7 +5933,7 @@ const S = (props, required = []) => ({
 });
 const TOOLS = [
   { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
-  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms }; a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
+  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms, shape? } (with \"shape\", once per runner and served id, a second probe sends a request shaped like the harness's own and shape records whether it was accepted and the tool call delivered); a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
   { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" } }), fn: planCommit },
   { name: "kukulu_run_start", description: "Begin (or resume) an implementation run: create/reuse the build branch, arm the implement guard lock, stamp Branch/Started in PROGRESS.md, commit. Idempotent. The result carries signingNote when commits are or will be unsigned and says whether kukulu_pr_finalize will wait for signatures. With stream, also create (or resume) that stream's git worktree for a parallel wave, run parallel.setup in it, and return its cwd: do all of that stream's work inside cwd.", inputSchema: S({ stream: { type: "string", description: "a stream of the current parallel wave, when kukulu_next handed you one" } }), fn: runStart },
   { name: "kukulu_task_next", description: "Select the next task (first [~], else first [ ]), auto-skip tasks whose dependencies are blocked, mark it [~], and return its PLAN.md text, its dependencies' log entries (dependencyLogs) and its own log entries (taskLog, null for a fresh task; an unblock or reopen reason is in it). Returns { done: true } when none remain.", inputSchema: S({ stream: { type: "string", description: "restrict to this stream's tasks (parallel waves only)" } }), fn: taskNext },
