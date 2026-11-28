@@ -23,7 +23,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P1-05 Tool wait, stage seconds and the rest in METRICS.json and the comparison
 - [x] P1-06 Mutant counters
 - [x] P1-07 kukulu_review_submit refuses a submission that hides survivors
-- [ ] P1-08 kukulu_next rewrites the archived metrics after the summarizer
+- [x] P1-08 kukulu_next rewrites the archived metrics after the summarizer
 - [ ] P1-09 Phase 1 end: push and record the manual check
 - [ ] P2-01 runner-probe.mjs --shape
 - [ ] P2-02 activate: "shape"
@@ -145,3 +145,7 @@ COUNTER_START gains mutantsRun/mutantsSurvived; countMutant(survived) bumps both
 ### P1-07 — 21b5e59
 
 reviewSubmit takes survivorsReviewed (boolean check first), refuses a CHANGES REQUESTED submission with state.review.round === N, mutantsSurvived > 0, N <= review.mutationFixRounds, no mutation-source task and survivorsReviewed not true; text verbatim from the plan. state.review deleted in both verdict paths inside the existing commit. Schema, description, skill paragraph, docs and changelog updated. 11 new assertions.
+
+### P1-08 — e54a187
+
+closeArchivedSpan() in next(): for a done on an archived, unchanged-spec flight with an open span in the archived state, appends the end record (time of call, or archived.at when the archive predates PROCESS_STARTED_AT), rewrites archive METRICS.json when policies.metrics, one chore: flight metrics commit, pushBranch; failures are a metricsNote with rollback. Existing assertion changed: test/cleanroom.mjs P1-03 block now expects one chore: flight metrics commit instead of no HEAD movement. Docs: metrics.md, mcp-tools.md (+TOOLS description), operations.md.
