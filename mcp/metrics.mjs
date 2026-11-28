@@ -256,6 +256,8 @@ function rolesAndTotals(usage, routing, spans = null) {
     const tokens = Object.fromEntries(TOKEN_KEYS.map((k) => [k, 0]));
     const reported = new Set();
     for (const r of mine) for (const [name, m] of Object.entries(r.models)) {
+      // An entry with no tokens at all is a request the runner refused: it is not a request, and its model is not one the runner served.
+      if (m.input === 0 && m.output === 0 && m.cacheRead === 0 && m.cacheWrite === 0) continue;
       reported.add(name);
       for (const k of TOKEN_KEYS) tokens[k] += m[k];
     }

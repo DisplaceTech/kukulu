@@ -597,7 +597,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
     eq(metrics.usage.source + "|" + metrics.usage.chainHead + "|" + metrics.usage.records, `chain|${log.at(-1).hash}|3`, "kukulu_metrics in clean-room mode reports usage.source chain and the log's head");
     ok(!("stray" in Object.fromEntries(Object.values(metrics.roles).flatMap((r) => (r.reported ?? []).map((n) => [n, 1])))), "a stray usage.jsonl is not read in clean-room mode");
     eq(metrics.mode + "|" + metrics.enforcement, "clean-room|hook", "mode and enforcement come from the genesis entry");
-    eq(metrics.roles.implementer.requests, 5, "...with the roles summed from the chain (the fixture transcript's five requests)");
+    eq(metrics.roles.implementer.requests, 4, "...with the roles summed from the chain (the fixture transcript's five requests, less its zero-token entry: a refused request is not a request)");
     // after an archive the chain is read from the archived log
     setState(repo, { summarized: true, implemented: true, reviewed: true, verdict: "APPROVED", round: 0 });
     git(repo, ["add", "-A"]);
@@ -830,6 +830,19 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   const rolesFromLog = rolesUsage(chainEntries, "last-stop");
   eq(["implementer", "reviewer"].every((r) => fromChain.roles[r].requests === rolesFromLog[r].usage.requests && fromChain.roles[r].input === rolesFromLog[r].usage.input && fromChain.roles[r].output === rolesFromLog[r].usage.output), true, "each role's token sums equal rolesUsage(entries, last-stop)");
   eq(buildMetrics({ routing: route }).usage, null, "no usage input gives usage null");
+}
+
+{
+  const mm = (requests, input, output, cacheRead = 0, cacheWrite = 0) => ({ requests, input, output, cacheRead, cacheWrite });
+  const recordWith = (models, extra = {}) => ({ v: 1, harness: "claude-code", session: "s-1", agent: "kukulu-implementer", role: "implementer", stage: "implement", round: 0, models, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:09:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 1, cost: null, ...extra });
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" } };
+  const build3 = (records) => buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records } });
+  const mixed = build3([recordWith({ "m-real": mm(3, 100, 20), "m-refused": mm(1, 0, 0) })]);
+  eq(mixed.roles.implementer.requests + "|" + JSON.stringify(mixed.roles.implementer.reported), '3|["m-real"]', "one real and one zero-token entry count the real one's requests and one reported model");
+  const only = build3([recordWith({ "m-refused": mm(1, 0, 0) })]);
+  eq(only.roles.implementer.requests + "|" + JSON.stringify(only.roles.implementer.reported) + "|" + only.totals.missing.includes("implementer"), "0|[]|false", "a record whose only entry is zero-token gives requests 0 and reported [], and the role still has a usage");
+  eq(only.roles.implementer.apiErrors + "|" + mixed.roles.implementer.apiErrors, "1|1", "apiErrors is unchanged by the rule");
+  eq(mixed.totals.requests + "|" + only.totals.requests, "3|0", "totals.requests follows the roles");
 }
 
 finish();

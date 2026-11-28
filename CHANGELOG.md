@@ -42,6 +42,7 @@ All notable changes to this plugin. Format follows
 
 ### Fixed
 
+- A request the runner refused, recorded with no tokens, is no longer counted as a request (C-02).
 - A clean-room flight's metrics no longer count a re-blocked agent's requests twice; `usage.superseded` says how many records a later stop replaced (C-01).
 - A sandboxed flight started with `node scripts/sandbox.mjs run` has its genesis as entry 1 and passes its first gate (S-01, patent pending).
 - Under `container+proxy` the proxy and the log socket append nothing, and let nothing out, until the genesis exists (S-02, patent pending).

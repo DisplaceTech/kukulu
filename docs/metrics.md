@@ -49,7 +49,7 @@ A transcript that cannot be read yields an error record with only `v`, `harness`
 
 ## How Claude Code's adapter counts
 
-An `assistant` row with `message.usage` is a request, and each `requestId` counts once, by its first row. The row's `message.model` names the `models` entry (`unknown` when absent), and its token counts add to that entry. A row the transcript flags as an API error is counted in `apiErrors` and, when it carries usage, as a request under its own model name.
+An `assistant` row with `message.usage` is a request, and each `requestId` counts once, by its first row. The row's `message.model` names the `models` entry (`unknown` when absent), and its token counts add to that entry. A row the transcript flags as an API error is counted in `apiErrors` and, when it carries usage, as a request under its own model name. A `models` entry with no tokens at all (input, output, cache read and cache write all 0) is a request the runner refused: the record keeps it, but `roles.<role>.requests` and `roles.<role>.reported` leave it out, while `apiErrors` still counts the error.
 
 `toolMs` and `longestToolMs` come from the tool calls: a call runs from the timestamp of the row that holds its `tool_use` item to the timestamp of the first later row holding the `tool_result` item with that call's id. A call with no result row, or with a row that has no parseable timestamp, is skipped. `toolMs` is the length of the union of the intervals, so calls that overlap count once, and `longestToolMs` is the longest single interval; both are `null` when no call has both rows. A wait includes any time the harness spent asking for permission, and the adapter cannot tell that from the tool's own running time. A record written by 0.9.0 has neither key, and is read with both `null`.
 
@@ -133,8 +133,8 @@ Counted usage records are the valid, non-error ones. The controller keeps only t
 | `rounds[].implementSeconds`, `rounds[].reviewSeconds` | the `implement` and `review` spans of the timeline round before it (review round N reviews the build of round N - 1); `null` when there is none |
 | `roles.<role>.model`, `roles.<role>.runner`, `roles.<role>.locality`, `roles.<role>.family` | the resolved routing of the role (`null` for the controller and without routing) |
 | `roles.<role>.usage` | `null` for a role with no usage record (the role is also in `totals.missing`), and absent from an entry that has records |
-| `roles.<role>.reported` | the sorted model names the role's records show the endpoint reported |
-| `roles.<role>.requests`, `roles.<role>.input`, `roles.<role>.output`, `roles.<role>.cacheRead`, `roles.<role>.cacheWrite` | the sums of the role's records' `models` |
+| `roles.<role>.reported` | the sorted model names the role's records show the endpoint reported, leaving out a `models` entry with no tokens (a request the runner refused) |
+| `roles.<role>.requests`, `roles.<role>.input`, `roles.<role>.output`, `roles.<role>.cacheRead`, `roles.<role>.cacheWrite` | the sums of the role's records' `models`, leaving out an entry with no tokens (a request the runner refused, still counted in `apiErrors`) |
 | `roles.<role>.activeSeconds` | the sum of the records' non-null `activeMs`, in whole seconds |
 | `roles.<role>.outputPerActiveSecond` | `output` over the active seconds, rounded to one decimal; `null` without active time |
 | `roles.<role>.toolSeconds` | the sum of the records' non-null `toolMs`, in whole seconds; `null` when every record's is `null`, as it is for a record written by 0.9.0 |
