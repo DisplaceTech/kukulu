@@ -49,7 +49,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P4-04 usage.unread
 - [x] P4-05 A cost is called an estimate, and the comparison's header lines
 - [x] P4-06 Cache, tool-call and API-error rows
-- [~] P4-07 tree.commits counts the commit that carries the file
+- [x] P4-07 tree.commits counts the commit that carries the file
 - [ ] P4-08 kukulu_plan_commit dryRun
 - [ ] P4-09 kukulu_mutate returns a constraint summary
 - [ ] P4-10 A merged or closed pull request is not this flight's
@@ -260,3 +260,7 @@ buildMetrics rates {asOf: RATES_AS_OF} after harness; compareMetrics header gain
 ### P4-06 — 7c2679e
 
 totals gains cacheRead/cacheWrite (after input); compare USAGE_ROWS reordered with cache read, cache write, tool calls, API errors; totals rows include the two cache totals with not recorded for a 0.9.0 file; the four P1-05 rows keep ADDED_ROWS semantics only for themselves. Fixtures regenerated and checked (22 added rows, no existing row changed).
+
+### P4-07 — 29bb0c4
+
+metricsInputs({ committing }) adds one to git.commits; the three commit paths (next's done/halt write, closeArchivedSpan, commitFlightMetrics) pass committing: true; kukulu_metrics does not. status.commits via commitsSinceBase. Summarize skill merge line takes commits from kukulu_status. Docs and changelog updated.
