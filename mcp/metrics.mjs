@@ -6,8 +6,10 @@ export const METRICS_VERSION = 1;
 export const USAGE_ROLES = ["planner", "implementer", "reviewer", "summarizer", "controller"];
 export const USAGE_KEYS = [
   "v", "harness", "session", "agent", "role", "stage", "round", "models",
-  "first", "last", "activeMs", "toolCalls", "toolErrors", "apiErrors", "cost",
+  "first", "last", "activeMs", "toolMs", "longestToolMs", "toolCalls", "toolErrors", "apiErrors", "cost",
 ];
+// A record written by 0.9.0 has these fifteen: both tool-wait keys absent, read as null.
+const LEGACY_USAGE_KEYS = USAGE_KEYS.filter((k) => k !== "toolMs" && k !== "longestToolMs");
 const ERROR_KEYS = ["v", "harness", "session", "agent", "role", "error"];
 const MODEL_KEYS = ["requests", "input", "output", "cacheRead", "cacheWrite"];
 
@@ -20,7 +22,7 @@ export function validateUsageRecord(record) {
     if (!isPlain(record)) return [`record: must be a plain object, got ${record === null ? "null" : Array.isArray(record) ? "an array" : typeof record}`];
     const problems = [];
     const isError = "error" in record;
-    const want = isError ? ERROR_KEYS : USAGE_KEYS;
+    const want = isError ? ERROR_KEYS : ("toolMs" in record || "longestToolMs" in record ? USAGE_KEYS : LEGACY_USAGE_KEYS);
     for (const k of Object.keys(record)) if (!want.includes(k)) problems.push(`${k}: unknown key; ${isError ? "an error record" : "a usage record"} has only ${want.join(", ")}`);
     for (const k of want) if (!(k in record)) problems.push(`${k}: missing; every key of the record must be present (use null when unknown)`);
     const has = (k) => k in record;
@@ -50,7 +52,7 @@ export function validateUsageRecord(record) {
     for (const k of ["first", "last"]) {
       if (has(k) && record[k] !== null && !(typeof record[k] === "string" && !Number.isNaN(Date.parse(record[k])))) problems.push(`${k}: must be a timestamp string Date.parse accepts, or null`);
     }
-    for (const k of ["activeMs", "toolCalls", "toolErrors", "apiErrors"]) {
+    for (const k of ["activeMs", "toolMs", "longestToolMs", "toolCalls", "toolErrors", "apiErrors"]) {
       if (has(k) && record[k] !== null && !isNat(record[k])) problems.push(`${k}: must be an integer of at least 0 or null`);
     }
     if (has("cost") && record.cost !== null && !(typeof record.cost === "number" && Number.isFinite(record.cost) && record.cost >= 0)) problems.push("cost: must be a number of at least 0 or null");

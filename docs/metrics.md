@@ -17,6 +17,8 @@ This page covers the usage record (what one agent's use of models looks like onc
   "first": "2026-11-14T03:11:15.916Z",
   "last": "2026-11-14T04:02:40.101Z",
   "activeMs": 1432876,
+  "toolMs": 612345,
+  "longestToolMs": 88000,
   "toolCalls": 388,
   "toolErrors": 7,
   "apiErrors": 0,
@@ -36,6 +38,8 @@ This page covers the usage record (what one agent's use of models looks like onc
 | `models` | object | Per model the endpoint reported: `requests`, `input`, `output`, `cacheRead`, `cacheWrite` | never (may be empty) |
 | `first`, `last` | string | Timestamps of the first and last counted request | no request was counted |
 | `activeMs` | integer | Time spent waiting on a model, excluding tool execution | the transcript has no timestamps |
+| `toolMs` | integer | Time spent waiting on tool calls, overlapping calls counted once | no tool call has both its use and its result in the transcript |
+| `longestToolMs` | integer | The longest single tool wait | the same |
 | `toolCalls` | integer | Tool uses | the format cannot say |
 | `toolErrors` | integer | Tool results flagged as errors | the format cannot say |
 | `apiErrors` | integer | Rows the transcript flags as API errors | the format has no such flag |
@@ -46,6 +50,8 @@ A transcript that cannot be read yields an error record with only `v`, `harness`
 ## How Claude Code's adapter counts
 
 An `assistant` row with `message.usage` is a request, and each `requestId` counts once, by its first row. The row's `message.model` names the `models` entry (`unknown` when absent), and its token counts add to that entry. A row the transcript flags as an API error is counted in `apiErrors` and, when it carries usage, as a request under its own model name.
+
+`toolMs` and `longestToolMs` come from the tool calls: a call runs from the timestamp of the row that holds its `tool_use` item to the timestamp of the first later row holding the `tool_result` item with that call's id. A call with no result row, or with a row that has no parseable timestamp, is skipped. `toolMs` is the length of the union of the intervals, so calls that overlap count once, and `longestToolMs` is the longest single interval; both are `null` when no call has both rows. A wait includes any time the harness spent asking for permission, and the adapter cannot tell that from the tool's own running time. A record written by 0.9.0 has neither key, and is read with both `null`.
 
 `activeMs` is the time spent waiting on a model. The conversation rows are the `user` and `assistant` rows that have a timestamp, in file order. For each counted request, the time is the timestamp of the request's last conversation row minus the timestamp of the conversation row just before its first row. That includes prefill, decode and the network, and excludes tool execution. A request with no conversation row before it adds nothing, and `activeMs` is `null` when no request was timed.
 

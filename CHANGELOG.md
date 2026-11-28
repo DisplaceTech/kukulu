@@ -11,6 +11,7 @@ All notable changes to this plugin. Format follows
 - `node mcp/server.mjs --genesis` writes a flight's genesis entry without a session (S-01).
 - `node scripts/sandbox.mjs stop --remove-home` also removes the project's home volume (S-04).
 - `KUKULU_PLUGIN_ROOT` in the environment of every command the server runs for a project (S-05).
+- A usage record carries `toolMs` and `longestToolMs`, the time spent waiting on tool calls and the longest single wait (R-03).
 - 0.9.1's requirements are listed below as they land (the release task removes this placeholder line).
 
 ### Changed

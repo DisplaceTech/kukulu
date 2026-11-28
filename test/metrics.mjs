@@ -21,17 +21,19 @@ const example = () => ({
   first: "2026-11-14T03:11:15.916Z",
   last: "2026-11-14T04:02:40.101Z",
   activeMs: 1432876,
+  toolMs: 612345,
+  longestToolMs: 88000,
   toolCalls: 388,
   toolErrors: 7,
   apiErrors: 0,
   cost: 4.812345,
 });
 
-eq(METRICS_VERSION, 1, "METRICS_VERSION is 1 and USAGE_KEYS lists the fifteen fields in order");
-eq(USAGE_KEYS.join(","), "v,harness,session,agent,role,stage,round,models,first,last,activeMs,toolCalls,toolErrors,apiErrors,cost", "...in order");
+eq(METRICS_VERSION, 1, "METRICS_VERSION is 1 and USAGE_KEYS lists the seventeen fields in order");
+eq(USAGE_KEYS.join(","), "v,harness,session,agent,role,stage,round,models,first,last,activeMs,toolMs,longestToolMs,toolCalls,toolErrors,apiErrors,cost", "...in order");
 eq(JSON.stringify(validateUsageRecord(example())), "[]", "SPEC B-01's example record is valid");
 {
-  const r = { ...example(), session: null, agent: null, stage: null, round: null, first: null, last: null, activeMs: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null };
+  const r = { ...example(), session: null, agent: null, stage: null, round: null, first: null, last: null, activeMs: null, toolMs: null, longestToolMs: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null };
   eq(JSON.stringify(validateUsageRecord(r)), "[]", "a record with every nullable field null is valid");
 }
 eq(JSON.stringify(validateUsageRecord({ v: 1, harness: "claude-code", session: null, agent: null, role: "controller", error: "unreadable" })), "[]", "an error record is valid");
@@ -50,6 +52,14 @@ bad("role 'operator'", "role", (r) => { r.role = "operator"; });
 bad("round -1", "round", (r) => { r.round = -1; });
 bad("a models entry missing cacheWrite", "models", (r) => { delete r.models["model-a"].cacheWrite; });
 bad("a negative input", "models", (r) => { r.models["model-a"].input = -1; });
+{
+  const { toolMs: _a, longestToolMs: _b, ...legacy } = example();
+  eq(JSON.stringify(validateUsageRecord(legacy)), "[]", "a record with the fifteen keys of 0.9.0 is valid");
+  const half = validateUsageRecord({ ...legacy, toolMs: 5 });
+  ok(half.length === 1 && /^longestToolMs: missing/.test(half[0]), "a record with toolMs and no longestToolMs names the missing key");
+  const negative = validateUsageRecord({ ...example(), toolMs: -1, longestToolMs: 1.5 });
+  ok(negative.some((x) => x.startsWith("toolMs:")) && negative.some((x) => x.startsWith("longestToolMs:")), "toolMs -1 and longestToolMs 1.5 are problems");
+}
 bad("activeMs 1.5", "activeMs", (r) => { r.activeMs = 1.5; });
 bad("cost -1", "cost", (r) => { r.cost = -1; });
 bad("first 'yesterday at noon'", "first", (r) => { r.first = "yesterday at noon"; });
@@ -99,7 +109,7 @@ const withTranscript = (text) => {
       "<synthetic>": { requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       "m-two": { requests: 1, input: 10, output: 5, cacheRead: 5, cacheWrite: 0 },
     },
-    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 17000, toolCalls: 4, toolErrors: 2, apiErrors: 1, cost: null,
+    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 17000, toolMs: null, longestToolMs: null, toolCalls: 4, toolErrors: 2, apiErrors: 1, cost: null,
   };
   eq(JSON.stringify(data), JSON.stringify(want), "the fixture transcript gives the exact usage record");
   eq(JSON.stringify(validateUsageRecord(data)), "[]", "the record passes validateUsageRecord");
@@ -221,6 +231,27 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(logOf(cr).filter((e) => e.kind === "usage").length, 1, "...and the chain has the entry");
 }
 
+{
+  const waits = stop(stopRepo(), { agent_transcript_path: path.join(FIXDIR, "tool-waits.jsonl") });
+  eq(waits.toolMs + "|" + waits.longestToolMs, "47000|40000", "two overlapping calls and one long one give the union and the maximum");
+  const none = stop(stopRepo(), { agent_transcript_path: path.join(FIXDIR, "subagent.jsonl") });
+  eq(none.toolMs + "|" + none.longestToolMs, "null|null", "a transcript with no tool result gives null for both");
+  const at = (sec) => `2026-11-27T10:00:${String(sec).padStart(2, "0")}.000Z`;
+  const usage = { input_tokens: 1, output_tokens: 1 };
+  const rows = [
+    { type: "user", timestamp: at(0), message: { role: "user", content: "x" } },
+    { type: "assistant", timestamp: at(1), requestId: "r1", message: { model: "m", usage, content: [{ type: "tool_use", id: "main" }] } },
+    { type: "user", timestamp: at(3), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "main" }] } },
+    { type: "assistant", timestamp: at(4), isSidechain: true, requestId: "r2", message: { model: "m", usage, content: [{ type: "tool_use", id: "side" }] } },
+    { type: "user", timestamp: at(20), isSidechain: true, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "side" }] } },
+  ];
+  const file = withTranscript(`${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  const repo = stopRepo();
+  runHook(LOGGER, { hook_event_name: "Stop", transcript_path: file, session_id: "s-c", cwd: repo }, { CLAUDE_PROJECT_DIR: repo, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const ctl = logOf(repo).filter((e) => e.kind === "usage").at(-1).data;
+  eq(ctl.toolMs + "|" + ctl.longestToolMs, "2000|2000", "the controller's record leaves a sidechain call out of the tool wait");
+}
+
 // ---------------------------------------------------------------- general mode after an archive (P1-03)
 
 {
@@ -273,7 +304,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
       "<synthetic>": { requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       "m-two": { requests: 1, input: 10, output: 5, cacheRead: 5, cacheWrite: 0 },
     },
-    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 18000, toolCalls: 3, toolErrors: 1, apiErrors: 1, cost: null,
+    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 18000, toolMs: null, longestToolMs: null, toolCalls: 3, toolErrors: 1, apiErrors: 1, cost: null,
   };
   eq(JSON.stringify(lines(repo)[0]), JSON.stringify(want), "Stop appends a controller record in general mode");
   eq(JSON.stringify(validateUsageRecord(lines(repo)[0])), "[]", "...and it is valid");
@@ -527,6 +558,7 @@ ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source hol
   eq(json(got.records[3]), '{"v":1,"harness":"unknown","session":"s-1","agent":"kukulu-planner","role":"planner","error":"ENOENT: no such file"}', "...an entry holding an error becomes the error form");
   const old = usageFromChain([entry("kukulu-implementer", { models: { a: m(2, 10, 5) }, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", cost: 0.5 })]);
   eq(json(Object.keys(old.records[0])) + "|" + validateUsageRecord(old.records[0]).length, json(USAGE_KEYS) + "|0", "a 0.8.x usage entry still counts, with the missing fields null");
+  eq(json([old.records[0].toolMs, old.records[0].longestToolMs]), "[null,null]", "usageFromChain reads a 0.9.0 usage entry with the two keys null");
   eq(json([old.records[0].activeMs, old.records[0].stage, old.records[0].harness, old.records[0].session]), '[null,null,"unknown","s-1"]', "...");
   eq(usageFromChain([entry("kukulu-implementer", {}, { hash: "1".repeat(64) }), entry("kukulu-reviewer", {}, { hash: "2".repeat(64) })]).chainHead, "2".repeat(64), "chainHead is the last entry's hash");
   eq(usageFromChain([]).chainHead + "|" + usageFromChain(undefined).records.length, "null|0", "...and null for no entries");

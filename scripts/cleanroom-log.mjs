@@ -251,6 +251,28 @@ function usageFromClaudeCode(hookInput) {
     }
     if (!counted) throw new Error("the transcript has no assistant line with usage");
     const items = (row) => (Array.isArray(row.message?.content) ? row.message.content : []);
+    // Tool waits: a call runs from its row's timestamp to the first later row that answers it. A call with no answer, or
+    // a row with no parseable timestamp, is skipped. Overlapping calls count once in toolMs; longestToolMs is the longest
+    // single call. The wait includes any time the harness spent asking for permission; the transcript cannot say.
+    const pending = new Map();
+    const spans = [];
+    for (const row of rows) {
+      const at = time(row);
+      for (const item of items(row)) {
+        if (item?.type === "tool_use" && typeof item.id === "string" && !Number.isNaN(at)) pending.set(item.id, at);
+        else if (item?.type === "tool_result" && pending.has(item.tool_use_id)) {
+          if (!Number.isNaN(at)) spans.push([pending.get(item.tool_use_id), at]);
+          pending.delete(item.tool_use_id);
+        }
+      }
+    }
+    spans.sort((a, b) => a[0] - b[0]);
+    let toolMs = 0;
+    let reach = -Infinity;
+    for (const [from, to] of spans) {
+      toolMs += Math.max(0, to - Math.max(from, reach));
+      reach = Math.max(reach, to);
+    }
     stamps.sort();
     return {
       ...head,
@@ -259,6 +281,8 @@ function usageFromClaudeCode(hookInput) {
       first: stamps[0] ?? null,
       last: stamps.at(-1) ?? null,
       activeMs: timed ? Math.round(active) : null,
+      toolMs: spans.length ? Math.round(toolMs) : null,
+      longestToolMs: spans.length ? Math.round(Math.max(...spans.map(([from, to]) => Math.max(0, to - from)))) : null,
       toolCalls: rows.reduce((t, r) => t + items(r).filter((i) => i?.type === "tool_use").length, 0),
       toolErrors: rows.reduce((t, r) => t + items(r).filter((i) => i?.type === "tool_result" && i.is_error === true).length, 0),
       apiErrors: rows.filter((r) => r.isApiErrorMessage === true).length,
