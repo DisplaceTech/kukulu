@@ -30,7 +30,7 @@ Started: 2026-11-28T02:44:08.730Z
 - [x] P2-03 The shape check in kukulu_next
 - [x] P2-04 A runner that rejects or drops the harness's request halts the flight
 - [x] P2-05 The agent file names the served id
-- [~] P2-06 session: what the session will send
+- [x] P2-06 session: what the session will send
 - [ ] P2-07 A runner's effort level
 - [ ] P2-08 Phase 2 end: push and record the manual checks
 - [ ] P3-01 permissions in the global file
@@ -174,3 +174,7 @@ activateRunner returns error + reason for a rejected shape (shape {ok:false, ms}
 ### P2-05 — 05a5d7b
 
 renderAgentFile writes the served id as model for a role whose runner is neither null nor anthropic; everything else keeps the model string. Files written by 0.9.0 are reported stale by agentsStale and rewritten by sync. Docs: routing.md (served id and claude-code-router paragraphs), mcp-tools.md agents_sync; the P0-02 changelog line reworded in place under Changed. Template unchanged.
+
+### P2-06 — c3ec672
+
+sessionInfo(r) reads ANTHROPIC_BASE_URL host/port, the three DEFAULT_*_MODEL aliases and ANTHROPIC_MODEL (no token variables) and builds the three kinds of notes; null under KUKULU_SANDBOX. Returned by config_show and agents_sync. go-flight prints the notes (markdownlint dislikes a code span with a trailing space, so the skill says prefixed with note: and a space). Tests set every ANTHROPIC_* variable explicitly through startServer env to isolate from the developer's session.
