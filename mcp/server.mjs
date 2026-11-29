@@ -4760,7 +4760,8 @@ function runResume({ reason } = {}) {
     throw new ToolError(`stream worktree ${open.map((n) => rel(streamDir(n))).join(", ")} still exists; merge or remove it (git worktree remove --force <dir>), then call kukulu_run_resume again`);
   }
   const c = cfg();
-  if (!git(["rev-parse", "--verify", "--quiet", `refs/heads/${c.baseBranch}`], { allowFail: true }).ok) {
+  // Before the plan there is no docs/kukulu.json, so baseBranch is only a default nobody chose: a plan-stage halt resumes without it.
+  if (exists(P.config) && !git(["rev-parse", "--verify", "--quiet", `refs/heads/${c.baseBranch}`], { allowFail: true }).ok) {
     throw new ToolError(`baseBranch '${c.baseBranch}' does not exist as a local branch; create it or fix baseBranch in docs/kukulu.json, then call kukulu_run_resume again`);
   }
   if (st.haltStream) {
@@ -5375,6 +5376,7 @@ function next() {
  * After the summarizer stops, the first kukulu_next of an archived flight closes its open summarize span in the archived
  * state and, when policies.metrics is on, rewrites the archive's METRICS.json so the committed file includes the
  * summarizer (SPEC R-02). One commit, `chore: flight metrics`; a second call finds the span closed and writes nothing.
+ * It acts only while the archive is ahead of the base branch, so a merged or older flight's archive is never rewritten.
  * Never throws: a failure restores both files and is a one-line note, and the decision stays `done`.
  */
 function closeArchivedSpan() {
@@ -5396,6 +5398,10 @@ function closeArchivedSpan() {
     const last = spans.at(-1);
     if (last?.event !== "start") return null;
     const c = finalizeConfig(st);
+    // Only the flight still on its own branch is touched: an archive already on the base branch (a merged flight, or one
+    // archived by an older version) would be rebuilt from this machine's current usage and routing, and committed to the base.
+    const unmerged = git(["log", "-1", "--format=%H", `${c.baseBranch}..HEAD`, "--", rel(stateFile)], { allowFail: true });
+    if (!unmerged.ok || !unmerged.out.trim()) return null;
     const write = c.policies.metrics === true;
     if (write && exists(metricsFile) && fs.statSync(metricsFile).isDirectory()) return `the archived flight's metrics were not rewritten: ${rel(metricsFile)} is a directory`;
     const archivedAt = Date.parse(a.at);

@@ -370,7 +370,8 @@ case "$1" in
     done
     exit 1 ;;
   stop) : > "$D/stopped"; exit 0 ;;
-  rm|volume) exit 0 ;;
+  volume) if [ -f "$D/volume-rm-error" ]; then cat "$D/volume-rm-error" >&2; exit 1; fi; exit 0 ;;
+  rm) exit 0 ;;
 esac
 exit 1
 `,

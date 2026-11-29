@@ -168,10 +168,11 @@ Plugin skills are namespaced, so the entry point is `/kukulu:go-flight`; the bar
 - **A sandboxed flight's genesis is entry 1.** `node scripts/sandbox.mjs run` writes it before the harness starts, and nothing is appended or let out before it ([docs/sandbox.md](./docs/sandbox.md)).
 - **Run `kukulu_agents_sync` after updating.** A generated agent file names the served id, not the prefixed model string.
 - **New optional keys.** `activate` accepts `"shape"`, runners accept `effort`, the global file accepts `permissions`, and `policies` accepts `holdUnclassified` ([docs/operations.md](./docs/operations.md#configuration)).
-- **`kukulu_agents_sync` writes more** into `.claude/settings.local.json`: the permission rules and mode the global file names, and the headless ceiling variable.
+- **`kukulu_agents_sync` writes more** into `.claude/settings.local.json`: a read rule for the plugin's own directory, the permission rules and mode the global file names, and the headless ceiling variable.
 - **Two loops are stopped.** `kukulu_next` can halt a flight that makes no progress, and two tools refuse a fifth identical call.
 - **`kukulu_plan_commit`** accepts `dryRun` and refuses a plan with no constraint rules and no stated reason.
 - **`kukulu_mutate`'s result** carries a constraint summary in place of the full list.
+- **Three more refusals.** `kukulu_review_submit` refuses a submission that hides surviving mutants (pass `survivorsReviewed: true` once you have read them), `kukulu_pr_finalize` refuses when the branch's pull request is already merged or closed, and `node scripts/sandbox.mjs run` returns 1 when there is no flight to start.
 - **`METRICS.json` gains fields**; `v` stays 1.
 - **A clean-room flight begun on 0.9.0 must be finished or archived first**: the logger and `mcp/cleanroom.mjs` changed, and gate check 3 compares both with the hashes recorded at genesis. General-mode flights are not affected.
 

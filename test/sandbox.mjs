@@ -543,6 +543,12 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     const lines = calls(removeDocker).trimEnd().split("\n");
     eq(lines.slice(-2).join(" / "), `stop kukulu-${id} / volume rm kukulu-${id}-home`, "...removing the home volume after stopping");
     ok(!/volume rm/.test(calls(stopDocker)), "stop without the flag removes no volume");
+    const fixture = (name) => fs.readFileSync(new URL(`./fixtures/docker/${name}`, import.meta.url), "utf8");
+    const inUse = await sandboxRun(repo, dockerWith({ "volume-rm-error": fixture("volume-rm-in-use.txt") }), ["stop", "--remove-home"]);
+    eq(inUse.code + "|" + inUse.out, "1|", "stop --remove-home returns 1 and prints no ok when the engine did not remove the volume");
+    like(inUse.err, new RegExp(`^sandbox stop: the container is stopped, but the home volume kukulu-${id}-home was not removed: .*volume is in use.*It still holds the sign-in; remove it with \`docker volume rm kukulu-${id}-home\``), "...saying why and how to remove it");
+    const missing = await sandboxRun(repo, dockerWith({ "volume-rm-error": fixture("volume-rm-missing.txt") }), ["stop", "--remove-home"]);
+    eq(missing.code + "|" + missing.out, "0|sandbox stop: ok (home volume removed)\n", "a volume that does not exist is not an error");
     const bad = await sandboxRun(repo, dockerWith(), ["stop", "--keep"]);
     eq(bad.code, 2, "an unknown stop flag is a usage error");
     like(bad.err, /stop \[--remove-home\]/, "...with the usage text naming --remove-home");

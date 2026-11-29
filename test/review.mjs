@@ -1950,6 +1950,26 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
     }, opts);
   }
   {
+    // An archive that is already on the base branch (a merged flight, or one archived by an older version) is left alone.
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      ok(!(await call("kukulu_flight_archive", { slug: "w1" })).error, "(setup) the flight archives on its build branch");
+    }, opts);
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--ff-only", "build/x"]);
+    addSummarizer(repo);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const state = readFile(repo, "docs/flights/w1/state.json");
+    const metrics = hasFile(repo, "docs/flights/w1/METRICS.json") ? readFile(repo, "docs/flights/w1/METRICS.json") : null;
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.metricsNote, "done|undefined", "kukulu_next on the base branch, with the archive merged, returns done with no note");
+      eq(git(repo, ["rev-parse", "HEAD"]) + "|" + git(repo, ["status", "--porcelain", "--", "docs"]), `${head}|`, "...and commits nothing to the base branch");
+      eq(readFile(repo, "docs/flights/w1/state.json") === state, true, "...with the archived state byte-identical, its summarize span still open");
+      eq(hasFile(repo, "docs/flights/w1/METRICS.json") ? readFile(repo, "docs/flights/w1/METRICS.json") : null, metrics, "...and the archived METRICS.json not rewritten from this machine's usage");
+    }, opts);
+  }
+  {
     const { repo, opts } = open({ metrics: false });
     await withServer(repo, async ({ call }) => {
       await call("kukulu_flight_archive", { slug: "w1" });

@@ -1201,6 +1201,20 @@ for (const [label, patch] of [
     });
   }
   {
+    // Before the plan there is no docs/kukulu.json to name a base branch, so a plan-stage halt resumes in a repository with no local main.
+    const repo = specRepo();
+    git(repo, ["branch", "-m", "trunk"]);
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + third.reason, `halt|${REASON("plan", 3, 0)}`, "(setup) the plan stage offered three times halts, on a branch that is not main");
+      const resumed = await call("kukulu_run_resume", { reason: "fixed it" });
+      eq(resumed.error + "|" + resumed.resumed + "|" + stateOf(repo).halted, "undefined|true|null", "kukulu_run_resume lifts a plan-stage halt with no docs/kukulu.json and no local main");
+      eq((await call("kukulu_next")).stage, "plan", "...and the next call offers the plan stage again");
+    });
+  }
+  {
     const repo = plannedRepo();
     await withServer(repo, async ({ call }) => {
       await call("kukulu_next");

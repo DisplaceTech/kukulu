@@ -676,7 +676,15 @@ function stopSandbox({ root, env, stdout, stderr, removeHome = false }) {
   }
   fs.rmSync(runFile, { force: true });
   // The home volume holds the package cache, so a flight keeps it; a missing volume is not an error.
-  if (removeHome) spawnSync(picked.engine, ["volume", "rm", `kukulu-${projectId}-home`], { encoding: "utf8", env });
+  if (removeHome) {
+    const volume = `kukulu-${projectId}-home`;
+    const rm = spawnSync(picked.engine, ["volume", "rm", volume], { encoding: "utf8", env });
+    const why = `${rm.stderr ?? ""}`.trim().split("\n")[0] || (rm.error ? rm.error.message : "");
+    if (rm.status !== 0 && !/no such volume/i.test(why)) {
+      stderr.write(`sandbox stop: the container is stopped, but the home volume ${volume} was not removed: ${why || `the engine exited ${rm.status}`}. It still holds the sign-in; remove it with \`${picked.engine} volume rm ${volume}\` once the container is gone.\n`);
+      return 1;
+    }
+  }
   stdout.write(removeHome ? "sandbox stop: ok (home volume removed)\n" : "sandbox stop: ok\n");
   return 0;
 }
