@@ -104,13 +104,6 @@ Done means:
 - `METRICS.json` gains fields; `v` stays 1.
 - A clean-room flight begun on 0.9.0 must be finished or archived first.
 
-**Patent note.** Four items may go beyond U.S. Provisional Application No. 64/178,095. Each is marked `⚠️ NEW MATTER (possible)` where it appears. The owner judges them; nothing waits on that.
-
-- S-01 and S-02: the start of the signed log is written by the boundary's launcher before the agent harness runs, and the boundary lets nothing out and records nothing until it exists.
-- A-01 and A-03: before a stage, a request shaped like the harness's own, carrying a value the reply must return, as a condition of starting the stage.
-- U-08: holding a flight before its summary until the owner has classified every denied call. §9 question 8, binding a verdict to the operator, is marked too and is not built.
-- D-01: counting a patched chat template as part of a served model's identity.
-
 Write "patent pending", never "patented".
 
 ## 2. Goals and non-goals
@@ -270,7 +263,7 @@ What was seen on 2026-11-27, plugin 0.9.0, docker 29.10.1, in a throwaway copy o
 - It does not depend on how the harness is driven. Any session connects to its runner and logs its prompt before it can call a tool.
 - The integration step does not catch it, because it runs `--exec` and never calls `kukulu_next`.
 
-#### S-01 — the genesis is written when `run` starts ⚠️ NEW MATTER (possible)
+#### S-01 — the genesis is written when `run` starts
 
 **The server's part.** `node mcp/server.mjs --genesis` runs no JSON-RPC loop. It does what `kukulu_next` does up to and including the genesis step, prints one JSON line and exits:
 
@@ -305,7 +298,7 @@ Tests, in `test/sandbox.mjs` with the fake docker and in `test/cleanroom.mjs`:
 - the entry script, run with a temp directory as its runtime path, starts its command only after `ready` exists, and exits 1 with the message when it never does (the wait is injected, so the test does not sleep for a minute);
 - the rehearsal's sequence end to end with the fake: `run`, then one `kukulu_next` over the controller socket, gives `gate: ok` and a genesis at entry 1.
 
-#### S-02 — nothing is appended before the genesis ⚠️ NEW MATTER (possible)
+#### S-02 — nothing is appended before the genesis
 
 S-01 makes an early entry impossible in the documented path. S-02 is the backstop for every other path.
 
@@ -431,7 +424,7 @@ What was seen on 2026-11-26 and 27, with Claude Code 2.1.332:
 - The same session exited at once with "There's an issue with the selected model (claude-sonnet-5-5)": the go-flight skill asks for `sonnet`, and the proxy served no such model.
 - On the newer build the harness's first request failed with `400 reasoning_effort "high" is not supported by the chat template, supported levels: low, medium, xhigh`.
 
-#### A-01 — `runner-probe.mjs --shape` ⚠️ NEW MATTER (possible)
+#### A-01 — `runner-probe.mjs --shape`
 
 ```text
 node scripts/runner-probe.mjs --endpoint <http(s)://host[:port]> --shape <served id> [--timeout-ms N] [--token-env NAME]
@@ -488,7 +481,7 @@ runners.<name>.activate must be "none", "warm" or "shape"
 
 Every rule 0.9.0 applies to `"warm"` applies to `"shape"`: an endpoint is required, the default `activateTimeoutMs` is checked against the MCP timeout, and the key is refused on `anthropic`. Tests in `test/routing.mjs`: each of those, and the new text.
 
-#### A-03 — the shape check in `kukulu_next` ⚠️ NEW MATTER (possible)
+#### A-03 — the shape check in `kukulu_next`
 
 When a stage's runner has `activate: "shape"`, `next` runs 0.9.0 A-03's warm probe first, unchanged. If it succeeds, and `state.timeline` holds no `activate` record for this runner and served id with `shape.ok === true` and `shape.delivered !== false`, `next` runs the probe once more with `--shape` and the same timeout. So the shape check runs once per runner and served id in a flight, and again after a failure.
 
@@ -676,7 +669,7 @@ docs/kukulu.json has no constraint rules, so kukulu_verify would check nothing m
 
 A plan already committed is not re-checked. The plan-build skill says the same in one sentence. Tests in `test/state.mjs`: an absent key and an empty array each refused; the line accepted; the line with nothing after the colon refused; one rule and no line accepted.
 
-#### U-08 — a hold before the summary ⚠️ NEW MATTER (possible)
+#### U-08 — a hold before the summary
 
 With `policies.holdUnclassified: true`, in a clean-room flight, `kukulu_next` does not offer the summarize stage while the chain holds a denied call with no verdict. It returns:
 
@@ -791,13 +784,13 @@ In the swapping flight the profile's `push: false, pr: "none"` reached `docs/kuk
 
 Every statement is what was seen, with its date and versions, and does not generalize beyond them (principle 18). "The older build" is `llama-server` build 8245; "the newer build" is 1.1.0-dev, commit `ed2153e`; the harness was Claude Code 2.1.332; the dates are 2026-11-26 and 27.
 
-#### D-01 — `docs/local-runners.md` ⚠️ NEW MATTER (possible, item 5 only)
+#### D-01 — `docs/local-runners.md`
 
 1. **A third layout: one model for everything.** With every role and the controller on one served id, nothing swaps and no proxy is needed: set `ANTHROPIC_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` to that id.
 2. **The alias variables.** The flight controller asks for `sonnet`. Through a proxy that serves no such model the session ended at once with "There's an issue with the selected model". Set `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_OPUS_MODEL` as well as the haiku one, and read `kukulu_config_show`'s `session.notes` (A-05).
 3. **A runner with no token.** `ANTHROPIC_AUTH_TOKEN` must still be set, to any value. Setting it makes Claude Code print that claude.ai connectors are disabled; that is expected. The swapping flight also raised `API_TIMEOUT_MS` to 900000, above its slowest load; "Timeouts" says so.
 4. **The context window.** For a model id it does not recognize, Claude Code printed that it assumes a 1M-token window; against a 131,072-token server the session would not compact in time, and one implementer was compacted "out of context". `CLAUDE_CODE_AUTO_COMPACT_WINDOW` sets how full the context gets before compaction; 120000 was used. The page also cites what [model-config](https://code.claude.com/docs/en/model-config) says under "Correct the window for a gateway or custom model ID", `CLAUDE_CODE_MAX_CONTEXT_TOKENS` included, as read and not tried. The task reads the page and quotes it; if it cannot be fetched it writes only what was used.
-5. **Two sections on templates.** "When the runner rejects the harness's requests": the symptom with the error text of §6 A, the two-request diagnosis (`--warm` passes, `--shape` or the harness's first request fails), `/props` as where to read the template in force, the fix that was applied (a patched copy loaded with `--chat-template-file`, in which a later system message is rendered in place as its own turn), and the warning not to delete the guard, because that template's loop then skips later system messages silently. "When the runner drops a later system message": the second model's case, the patch that renders it as a developer turn, and that `--shape`'s `delivered` is what shows it. Both name `activate: "shape"`. The second template has two more faults that were read and not exercised (it raises on an assistant message with content, thinking and tool calls together, and renders only a message's first tool call); the page lists them as that. ⚠️ NEW MATTER (possible): a patched template is part of how a model was served, so pass the template file to `node scripts/model-identity.mjs` with the weight files; the digest then identifies the weights and the template together.
+5. **Two sections on templates.** "When the runner rejects the harness's requests": the symptom with the error text of §6 A, the two-request diagnosis (`--warm` passes, `--shape` or the harness's first request fails), `/props` as where to read the template in force, the fix that was applied (a patched copy loaded with `--chat-template-file`, in which a later system message is rendered in place as its own turn), and the warning not to delete the guard, because that template's loop then skips later system messages silently. "When the runner drops a later system message": the second model's case, the patch that renders it as a developer turn, and that `--shape`'s `delivered` is what shows it. Both name `activate: "shape"`. The second template has two more faults that were read and not exercised (it raises on an assistant message with content, thinking and tool calls together, and renders only a message's first tool call); the page lists them as that. A patched template is part of how a model was served, so pass the template file to `node scripts/model-identity.mjs` with the weight files; the digest then identifies the weights and the template together.
 6. **The smoke test.** Step 1 gains `--shape <served id>` and says to load the exact model file the flight will use. Step 2 gives the full command, `claude -p … --permission-mode acceptEdits`, citing [cli-reference](https://code.claude.com/docs/en/cli-reference), and says how to tell the session reached the runner: its output carries the connectors line and the unrecognized-model line. A run that seemed to pass had gone to the Anthropic API because the variables were not set in that command. Step 3 reads `session.notes`.
 7. **The model name the runner is asked for** (A-04), with the 404 that a prefixed name got from a swapping proxy after five passing probes.
 8. **The controller rule, with numbers.** A flight whose controller shared a swap group with its reviewer made 22 swaps in 38 minutes, 998 s of loading, for two reviewer attempts of about five minutes. Kūkulu's own activation figure showed 112 s of it, because the load back lands in the controller's next request. In that headless flight the resident small model received no request at all. So: the controller on a model outside the stages' swap group, or both stage models resident.
@@ -941,7 +934,7 @@ None blocks the build. The "Decided for you" list is the answered ones. These ar
 5. **A tool that reviews an archived flight**, and whether its review belongs in the flight's record.
 6. **What a general-mode flight should require of its reviewer.** This release reports a reviewer on the implementer's model twice and requires nothing.
 7. **A stage whose agent cannot follow its instructions.** U-04 halts after it has failed twice. Whether a role should be refused a model below some capability is not something this release can measure.
-8. **Binding a verdict to the operator.** ⚠️ NEW MATTER (possible), if it becomes a mechanism. Today a verdict is whatever reaches `kukulu_cleanroom_record`: the server does not know who called it, and the verifier looks for no matching prompt entry (U-08). Two ways were seen and neither is built: a guard rule that denies the tool to a subagent, and a verifier check that pairs each verdict with a `human` prompt entry.
+8. **Binding a verdict to the operator.** Today a verdict is whatever reaches `kukulu_cleanroom_record`: the server does not know who called it, and the verifier looks for no matching prompt entry (U-08). Two ways were seen and neither is built: a guard rule that denies the tool to a subagent, and a verifier check that pairs each verdict with a `human` prompt entry.
 9. **The labels on a one-off prompt's entries.** A denial caused by an operator's own prompt carried the stage and task of the task left in progress. Should an entry from a session that is not running the flight loop carry no stage and no task? It would change what an entry's fields mean, so it is not done here.
 
 ## Appendix A: interpretation choices made in writing this spec
