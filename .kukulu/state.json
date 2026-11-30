@@ -14,40 +14,15 @@
     "archive": true,
     "finalize": "ready",
     "mergeMethod": "merge",
-    "syncBase": true
+    "syncBase": true,
+    "metrics": true
   },
   "signing": null,
   "rounds": [],
   "archived": {
-    "slug": "v0-9-0",
-    "dir": "docs/flights/v0-9-0",
-    "at": "2026-11-14T12:53:03.493Z"
+    "slug": "v0-9-1",
+    "dir": "docs/flights/v0-9-1",
+    "at": "2026-11-28T17:23:00.683Z"
   },
-  "breaking": false,
-  "timeline": [
-    {
-      "event": "start",
-      "stage": "plan",
-      "round": 0,
-      "at": "2026-11-28T02:07:17.066Z"
-    },
-    {
-      "event": "end",
-      "stage": "plan",
-      "round": 0,
-      "at": "2026-11-28T02:44:01.006Z"
-    },
-    {
-      "event": "start",
-      "stage": "implement",
-      "round": 0,
-      "at": "2026-11-28T02:44:01.006Z"
-    }
-  ],
-  "harness": [
-    {
-      "name": "claude-code",
-      "version": "2.1.332"
-    }
-  ]
+  "breaking": false
 }

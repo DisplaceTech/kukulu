@@ -1,0 +1,384 @@
+{
+  "version": 1,
+  "flight": "w1",
+  "plugin": {
+    "version": "0.9.0",
+    "guardHash": "f499a625f596d9cb2ffb25e4d5579a26a92ac20c969bb57f70892813bc6c94b6",
+    "loggerHash": "4c76366850274613f4bf9a08db173cf601dd0d72bb2cdfc2da724a6f25d981e8",
+    "hooksHash": "23aa42369659ada58179a63d6b0166fea3cf81e8ad0703bf814e5ebf37c2d0f3",
+    "cleanroomHash": "78fd2e381927eec4b94a2670dfd9d47ac063c7f0142535ab74258c9489a9f670",
+    "verifierHash": "5cdb327e146e2dbcc4fcd2492c41572cbf7eae5f87f4e64a9719d8d7fcd2721b"
+  },
+  "repo": {
+    "baseBranch": "main",
+    "base": "e7c62abf1e1ecc94b322b9492e935155772325e9",
+    "head": "b5bb3e4f5c3203ee5ee274f320ee557d4909510c",
+    "branch": "build/2026-11-28"
+  },
+  "mode": "clean-room",
+  "enforcement": {
+    "level": "hook"
+  },
+  "packages": [],
+  "genesis": {
+    "seq": 1,
+    "prev": "0000000000000000000000000000000000000000000000000000000000000000",
+    "at": "2026-11-28T02:44:29.178Z",
+    "kind": "genesis",
+    "stage": "controller",
+    "task": null,
+    "role": "session",
+    "model": null,
+    "session": null,
+    "tool": null,
+    "target": null,
+    "decision": null,
+    "reason": null,
+    "data": {
+      "mode": "clean-room",
+      "policyHash": "00c6399f6fef6419fb2bb98edd9ec1cbe883397cd1c8d225047cde73491fecc0",
+      "guardHash": "f499a625f596d9cb2ffb25e4d5579a26a92ac20c969bb57f70892813bc6c94b6",
+      "loggerHash": "4c76366850274613f4bf9a08db173cf601dd0d72bb2cdfc2da724a6f25d981e8",
+      "hooksHash": "23aa42369659ada58179a63d6b0166fea3cf81e8ad0703bf814e5ebf37c2d0f3",
+      "cleanroomHash": "78fd2e381927eec4b94a2670dfd9d47ac063c7f0142535ab74258c9489a9f670",
+      "pluginVersion": "0.9.0",
+      "keyFingerprint": "sha256:3293857f519f74927ad4839e0a4840728e828ee21931dd7acd432619fe9e66bc",
+      "baseBranch": "main",
+      "head": "a23047784088f96f0d5676474b4bfbf29e34fb33",
+      "roles": {
+        "planner": {
+          "model": "opus",
+          "runner": "anthropic",
+          "endpoint": "https://api.anthropic.com",
+          "locality": "remote",
+          "identity": {
+            "source": "vendor-asserted"
+          },
+          "family": "claude"
+        },
+        "implementer": {
+          "model": "sonnet",
+          "runner": "anthropic",
+          "endpoint": "https://api.anthropic.com",
+          "locality": "remote",
+          "identity": {
+            "source": "vendor-asserted"
+          },
+          "family": "claude"
+        },
+        "reviewer": {
+          "model": "opus",
+          "runner": "anthropic",
+          "endpoint": "https://api.anthropic.com",
+          "locality": "remote",
+          "identity": {
+            "source": "vendor-asserted"
+          },
+          "family": "claude"
+        },
+        "summarizer": {
+          "model": "opus",
+          "runner": "anthropic",
+          "endpoint": "https://api.anthropic.com",
+          "locality": "remote",
+          "identity": {
+            "source": "vendor-asserted"
+          },
+          "family": "claude"
+        }
+      },
+      "distinct": "none",
+      "enforcement": "hook"
+    },
+    "hash": "3646ef0715dc581e634b557eb4a388c2926cef1163633196918889583409ffb5"
+  },
+  "roles": {
+    "planner": {
+      "model": "opus",
+      "runner": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "locality": "remote",
+      "identity": {
+        "source": "vendor-asserted"
+      },
+      "family": "claude",
+      "reported": [],
+      "usage": {
+        "requests": 0,
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cost": 0
+      },
+      "assurance": "configuration"
+    },
+    "implementer": {
+      "model": "sonnet",
+      "runner": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "locality": "remote",
+      "identity": {
+        "source": "vendor-asserted"
+      },
+      "family": "claude",
+      "reported": [
+        "<synthetic>",
+        "m-one",
+        "m-side",
+        "m-two"
+      ],
+      "usage": {
+        "requests": 7,
+        "input": 1609,
+        "output": 1084,
+        "cacheRead": 2005,
+        "cacheWrite": 100,
+        "cost": null
+      },
+      "assurance": "configuration"
+    },
+    "reviewer": {
+      "model": "opus",
+      "runner": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "locality": "remote",
+      "identity": {
+        "source": "vendor-asserted"
+      },
+      "family": "claude",
+      "reported": [
+        "claude-haiku-x",
+        "claude-sonnet-x"
+      ],
+      "usage": {
+        "requests": 4,
+        "input": 317,
+        "output": 58,
+        "cacheRead": 1005,
+        "cacheWrite": 50,
+        "cost": 0.043
+      },
+      "assurance": "configuration"
+    },
+    "summarizer": {
+      "model": "opus",
+      "runner": "anthropic",
+      "endpoint": "https://api.anthropic.com",
+      "locality": "remote",
+      "identity": {
+        "source": "vendor-asserted"
+      },
+      "family": "claude",
+      "reported": [],
+      "usage": {
+        "requests": 0,
+        "input": 0,
+        "output": 0,
+        "cacheRead": 0,
+        "cacheWrite": 0,
+        "cost": 0
+      },
+      "assurance": "configuration"
+    }
+  },
+  "policy": {
+    "path": "docs/cleanroom.json",
+    "hashes": [
+      "00c6399f6fef6419fb2bb98edd9ec1cbe883397cd1c8d225047cde73491fecc0"
+    ],
+    "current": "00c6399f6fef6419fb2bb98edd9ec1cbe883397cd1c8d225047cde73491fecc0"
+  },
+  "chain": {
+    "entries": 35,
+    "first": "3646ef0715dc581e634b557eb4a388c2926cef1163633196918889583409ffb5",
+    "tip": "94e38679be7b765520569b67c46da571bba7ec835d9a68d5f710b2a5b78d1119"
+  },
+  "checkpoints": [
+    {
+      "seq": 11,
+      "event": "run-start",
+      "git": "e7c62abf1e1ecc94b322b9492e935155772325e9",
+      "signature": "rr9ObMd+RW5XB1UkWQ+Qgt7f0BJD/6ybdSn15+HHPFtvL58td3lfw/A60F4m4v3A03e2iGa2ReNqH1IJPcfVDw==",
+      "ok": true
+    },
+    {
+      "seq": 16,
+      "event": "kukulu_task_done",
+      "git": "c28767d6552513f2aaad127008fa57e7aaa52acb",
+      "signature": "2haX7x3Zr08sflkUBxkOvArvk9/0WNfvuaIUw+DApRdmFeNFWjGqFzBPqFhLTQdbDzeGrQyzHFpkROUklT1mDw==",
+      "ok": true
+    },
+    {
+      "seq": 20,
+      "event": "kukulu_task_done",
+      "git": "16a7687cf90d90ccec4ea04149b157b0ff4ff48f",
+      "signature": "mim9ukbnkXi3Ovqml9hNr8kyqt3csRrzes7fWhyhM+OMACSeM/MCwtvqV3YVBDo0j9Ov4cftVBWF69IkDT5fCg==",
+      "ok": true
+    },
+    {
+      "seq": 24,
+      "event": "kukulu_run_finish",
+      "git": "acdad8f9cf551047ce64dbbf106bd707a3885813",
+      "signature": "iTR8m21WssDRSXaVpP/uqz/18iCrm2ARbXFNM4521HQvQwLMAg9XIgwBZIOVhCJ7/CWkKq3M+pKSgHQAZnXwAA==",
+      "ok": true
+    },
+    {
+      "seq": 30,
+      "event": "kukulu_review_submit",
+      "git": "aff1420f2bcc3c6b865e5f946c96013e65efc893",
+      "signature": "oq+L5vQfE+1KyyD8YX2b9gV+QVg/BY+7h71zgYiMeV/sOn9Fl/GIEc6xBnXRzlcD+0O5LJyt4FhwonIGfej1DA==",
+      "ok": true
+    },
+    {
+      "seq": 33,
+      "event": "kukulu_summary_commit",
+      "git": "e0087e3451aaad47fdcd478b871dc128a39ac9dc",
+      "signature": "M+zTKEKobltD+XGmb6EL+LZQFyd79BxTkf28DhEcZ86kkALMC6XunqJKNX0WfE6cchkMYDuchzqhUrZ48wBzAA==",
+      "ok": true
+    }
+  ],
+  "denials": {
+    "total": 1,
+    "byReason": {
+      "denied path: /tmp/kk-home-Ej7ZOY/.cargo/registry/src/index/x.rs (deny.paths)": 1
+    },
+    "verdicts": {
+      "prior-art attempt": 0,
+      "false positive": 1,
+      "offline test": 0,
+      "unclassified": 0
+    }
+  },
+  "calls": {
+    "total": 12,
+    "byTool": {
+      "Read": 12
+    },
+    "byStage": {
+      "(none)": 5,
+      "implement": 7
+    },
+    "readCapable": 12
+  },
+  "human": {
+    "instructions": 1,
+    "interventions": 0,
+    "verdicts": 1
+  },
+  "selfTest": {
+    "ok": true,
+    "cases": 693,
+    "at": "2026-11-28T02:44:42.483Z"
+  },
+  "coverage": {
+    "gaps": [
+      {
+        "kind": "unsigned-commit",
+        "sha": "b5bb3e4f5c3203ee5ee274f320ee557d4909510c"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "e0087e3451aaad47fdcd478b871dc128a39ac9dc"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "aff1420f2bcc3c6b865e5f946c96013e65efc893"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "acdad8f9cf551047ce64dbbf106bd707a3885813"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "007aa53bf574e1dfe7a31e683d0632813817f187"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "9fee0e68293b8d9cf17c47a8240f436271225185"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "16a7687cf90d90ccec4ea04149b157b0ff4ff48f"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "19a41aa1d4090b68ac3dfd1a4e1e689cf8f0d33d"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "c28767d6552513f2aaad127008fa57e7aaa52acb"
+      },
+      {
+        "kind": "unsigned-commit",
+        "sha": "e260fe95c06a22c01e585fb73ee445ca523954c0"
+      }
+    ],
+    "knownLimits": [
+      "Interpreter escapes (python3 -c, node -e) are not parsed, so a path or word inside the quoted program is not seen.",
+      "Shell expansion beyond ~ and $HOME is not evaluated: other variables, and strings assembled at run time (a base64 decode, a variable holding a command), so a path or command built that way is not seen.",
+      "Option and wrapper spellings the tables do not model are not recognized: the guard judges a command by its text, its wrapper and option parsing follows GNU coreutils, findutils and sudo (and BSD/macOS forms where their manual pages differ), and no table can be proved complete across tool versions.",
+      "Commands that run a command from their arguments (find -exec, watch, parallel, busybox) and programs outside the fixed network and write lists (unlink, shred, perl -i, sed's w command, cargo fetch) are not recognized.",
+      "pathPatterns regexes are matched on the paths a call names, not on the files a recursive read or a glob reaches below a directory.",
+      "Subprocesses of a make target are not individual tool calls, so what they read is not logged.",
+      "MCP server internals are not tool calls, so what a server reads on its own is not logged.",
+      "Hooks load at session start, so a session that writes the policy is not covered until the next one; the gate's liveness check catches a session with no hooks at all.",
+      "What a model learned in training is outside every boundary; the similarity score, not the log, measures it.",
+      "Packages named in a lockfile are outside the claim; deny.packages and the gate keep named prior-art packages out of the lockfiles and the cache, and the manifest lists what the lockfiles name."
+    ],
+    "idleGapHours": 3
+  },
+  "similarity": null,
+  "files": [
+    {
+      "path": "log.jsonl",
+      "sha256": "add455a60a06fd1e5190de0ec18c52159e705c9bbd19b36deaa0b737d8b66bf2",
+      "bytes": 19891
+    },
+    {
+      "path": "policy.json",
+      "sha256": "00c6399f6fef6419fb2bb98edd9ec1cbe883397cd1c8d225047cde73491fecc0",
+      "bytes": 939
+    },
+    {
+      "path": "SUMMARY.md",
+      "sha256": "5e7bbc30be5b9961af4c8e82033a16c93a71ec942d02f1748b79739a733141c7",
+      "bytes": 16
+    },
+    {
+      "path": "REVIEW.md",
+      "sha256": "fb76e21ea75cb187840d64fe26654726be2db6ea4c3ef6fdb288831412f7b2dd",
+      "bytes": 40
+    },
+    {
+      "path": "PROGRESS.md",
+      "sha256": "7826e3b026484d3ade1087a72fb29c7ed13dff4491c5bc5b220d2b8ea3a731a0",
+      "bytes": 276
+    },
+    {
+      "path": "kukulu.json",
+      "sha256": "4037de2e30516b4ce09e6b4026ea988386bafe6267fae1857c309662d20892d2",
+      "bytes": 69
+    },
+    {
+      "path": "state.json",
+      "sha256": "7d4d7b541fdddf9c87267d69a8245c13434b10f0533613a0067d93b0305fa199",
+      "bytes": 1635
+    },
+    {
+      "path": "commits.txt",
+      "sha256": "1a42d79c0f5f3d2e54efa4895536285e621eb1948fdb981c30a7bf476f9a94b0",
+      "bytes": 802
+    },
+    {
+      "path": "publisher.pub",
+      "sha256": "4652c159dc084573ee0e5a8f922d1b344f7f0f30bea596f11264519d7760d3d8",
+      "bytes": 113
+    }
+  ],
+  "signer": {
+    "fingerprint": "sha256:3293857f519f74927ad4839e0a4840728e828ee21931dd7acd432619fe9e66bc",
+    "publicKey": "publisher.pub"
+  },
+  "at": "2026-11-28T02:44:42.484Z"
+}

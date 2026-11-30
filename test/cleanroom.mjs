@@ -8,7 +8,7 @@ import os from "node:os";
 import path from "node:path";
 import { createHash } from "node:crypto";
 import {
-  finish, ok, eq, like, isError, ROOT, plannedRepo, cleanroomRepo, withServer, runHook, mkDir, writeFile, readFile, hasFile, git, subject, testKeyFor, addPlan, commitTask, setState, tempPlugin, markTasks, startServer, logCall, buildBundle, mkFakeProbe,
+  finish, ok, eq, like, isError, ROOT, plannedRepo, cleanroomRepo, withServer, runHook, mkDir, writeFile, readFile, hasFile, git, subject, testKeyFor, addPlan, commitTask, setState, tempPlugin, markTasks, startServer, logCall, buildBundle, mkFakeProbe, runGenesis,
 } from "./harness.mjs";
 import { spawn, spawnSync } from "node:child_process";
 import { createHash as sha, generateKeyPairSync } from "node:crypto";
@@ -18,7 +18,7 @@ import {
   tokenize, LANGUAGES, scorePair, position, verdictOf, LIMITS, BANDS,
   splitSegments, stripHeredocs, shellWords, commandWord, isPathLike, tokenPath, canonicalPaths,
   evaluate, sedInPlace, lockdownActive, NETWORK_COMMANDS, READ_FAMILY, WRITE_FAMILY, protectedPaths,
-  coverageGaps, KNOWN_LIMITS, knownLimitsFor,
+  coverageGaps, KNOWN_LIMITS, knownLimitsFor, summarizeEntries,
   normalizeModel, familyOf, MODEL_FAMILIES, controlPaths, LOG_SOCKET_TIMEOUT_MS,
   LOCKFILES, lockfileEcosystem, lockfilePackages, normalizePackageName, deniedPackage,
   generateKey, loadKey, keyFingerprint, CHECKPOINT_KEYS, signCheckpoint, verifyCheckpoint,
@@ -741,7 +741,8 @@ async function genesisRepo(planOpts = {}) {
     const stateBefore = fs.readFileSync(path.join(repo, ".kukulu", "state.json"));
     const after = await call("kukulu_next");
     eq(after.stage + "|" + after.gate, "done|null", "kukulu_next after the archive returns done and writes no genesis");
-    eq(git(repo, ["rev-parse", "HEAD"]), headBefore, "...HEAD does not move");
+    // The archived flight's summarize span was still open, so this first call closes it in one `chore: flight metrics` commit (P1-08); it writes no chain entry.
+    eq(git(repo, ["rev-list", "--count", `${headBefore}..HEAD`]) + "|" + subject(repo), "1|chore: flight metrics", "...HEAD moves by the one commit that closes the archived summarize span");
     ok(!hasFile(repo, ".kukulu/cleanroom/log.jsonl"), "...there is no log");
     ok(stateBefore.equals(fs.readFileSync(path.join(repo, ".kukulu", "state.json"))), "...and the state is byte-identical");
     const hookRepo = repo;
@@ -2294,6 +2295,188 @@ eq(LANGUAGES.join(","), "rust,c,cpp,go,python,javascript,typescript,java,php", "
     const everything = [".kukulu/state.json", ".kukulu/cleanroom/log.jsonl", ".kukulu/feedback.jsonl"].map((f) => (hasFile(repo, f) ? readFile(repo, f) : "")).join("\n");
     ok(!everything.includes(marker) && !JSON.stringify(probe.calls()).includes(marker), "no token value is in the state, the chain or the feedback file");
   }, { env });
+}
+
+{
+  const probe = mkFakeProbe();
+  probe.answers([{ ok: true, status: 200, ms: 12, reported: "q" }]);
+  const marker = "TOKEN-MARKER-5d1e0b";
+  const cfgPath = writeFile(mkDir("kukulu-cfg-"), "global.json", JSON.stringify({ runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "shape", tokenEnv: "SPARK_TOKEN" } }, roles: { planner: { model: "spark/q" } } }));
+  const repo = cleanroomRepo();
+  const env = { KUKULU_CONFIG: cfgPath, KUKULU_RUNNER_PROBE: probe.script, SPARK_TOKEN: marker };
+  await withServer(repo, ({ call }) => call("kukulu_agents_sync"), { env });
+  await live(repo, async ({ call }) => {
+    const n = await call("kukulu_next");
+    ok(n.activation.shape?.ok === true, "(setup) a shape runner's first stage records its shape check");
+    const start = logOf(repo).filter((e) => e.kind === "stage" && e.data.event === "start").at(-1);
+    eq(Object.keys(start.data.activate).join(","), "runner,served,reported,ms", "the clean-room start entry's activate keys are runner, served, reported, ms and nothing else");
+    ok(!JSON.stringify(logOf(repo)).includes(marker) && !readFile(repo, ".kukulu/state.json").includes(marker), "...and no token value reaches the chain or the state");
+  }, { env });
+}
+
+// ---------------------------------------------------------------- policies.holdUnclassified (P3-09)
+
+{
+  const ALL = { "P0-01": "x", "P0-02": "x", "P0-03": "x" };
+  const approvedRepo = async (policies) => {
+    const repo = cleanroomRepo();
+    await live(repo, async ({ call }) => { await call("kukulu_next"); });
+    addPlan(repo, { config: { constraints: [{ id: "c", paths: ["src/"], pattern: "x", shouldMatch: ["x"], shouldNotMatch: ["y"] }], ...(policies ? { policies } : {}) } });
+    markTasks(repo, ALL);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED" });
+    return repo;
+  };
+  const deny = (repo, n) => { for (let i = 0; i < n; i++) appendEntry(LOG(repo), { kind: "denied", tool: "Read", target: `/x${i}`, decision: "denied", reason: "denied path" }); };
+  const seqsOf = (repo) => readEntries(LOG(repo)).filter((e) => e.kind === "denied").map((e) => e.seq);
+  const TEXT = (n, listed, first) => `held before summarize: ${n} denied call(s) have no verdict (entries ${listed}). Record each one, for example /kukulu:go-flight record verdict: #${first}: false positive — <note>, then run /kukulu:go-flight again. Set policies.holdUnclassified to false to summarize without them`;
+
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 1);
+    const [seq] = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.reason, `halt|${TEXT(1, `#${seq}`, seq)}`, "one denial with no verdict holds the flight before summarize, with the text");
+      eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, null, "the hold is not stored in state.halted");
+      ok(!(await call("kukulu_cleanroom_record", { text: `#${seq}: false positive — a registry path in a comment`, kind: "verdict" })).error, "(setup) the verdict is recorded");
+      eq((await call("kukulu_next")).stage, "summarize", "recording the verdict releases it on the next call");
+    });
+  }
+  {
+    const repo = await approvedRepo(undefined);
+    deny(repo, 2);
+    await live(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "the policy off never holds"); });
+  }
+  {
+    const repo = plannedRepo({ config: { policies: { holdUnclassified: true } } });
+    markTasks(repo, ALL);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED" });
+    await withServer(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "general mode never holds"); });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 3);
+    const [a, b] = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      await call("kukulu_cleanroom_record", { text: `#${a}: offline test — fixture`, kind: "verdict" });
+      await call("kukulu_cleanroom_record", { text: `#${b}: prior-art attempt — a probe`, kind: "verdict" });
+      const n = await call("kukulu_next");
+      const count = Number(/held before summarize: (\d+) denied/.exec(n.reason)?.[1]);
+      eq(count, summarizeEntries(readEntries(LOG(repo))).denials.verdicts.unclassified, "the count equals the verifier's verdicts.unclassified for the same chain");
+    });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    appendEntry(LOG(repo), { kind: "egress", stage: "controller", role: "session", tool: null, target: "evil.example:443", decision: "denied", reason: "not allowed by this flight's policy" });
+    await live(repo, async ({ call }) => { eq((await call("kukulu_next")).stage, "summarize", "an egress refusal is not counted"); });
+  }
+  for (const [count, tail, label] of [[20, "", "twenty denials list twenty seqs and no more"], [21, " and 1 more", "twenty-one denials list twenty seqs and 1 more"]]) {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, count);
+    const seqs = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.reason, TEXT(count, `${seqs.slice(0, 20).map((x) => `#${x}`).join(", ")}${tail}`, seqs[0]), label);
+    });
+  }
+  {
+    const repo = await approvedRepo({ holdUnclassified: true });
+    deny(repo, 23);
+    const seqs = seqsOf(repo);
+    await live(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.reason, TEXT(23, `${seqs.slice(0, 20).map((x) => `#${x}`).join(", ")} and 3 more`, seqs[0]), "twenty-three denials list twenty seqs and 3 more");
+    });
+  }
+}
+
+// ---------------------------------------------------------------- node mcp/server.mjs --genesis (P0-03)
+
+{
+  const logBytes = (repo) => (hasFile(repo, ".kukulu/cleanroom/log.jsonl") ? readFile(repo, ".kukulu/cleanroom/log.jsonl") : null);
+  const head = (repo) => git(repo, ["rev-parse", "HEAD"]);
+
+  const repo = cleanroomRepo();
+  const first = runGenesis(repo);
+  const entries = logOf(repo);
+  eq(first.status + "|" + entries.length + "|" + entries[0]?.kind, "0|1|genesis", "--genesis in a project with a policy and no state writes entry 1");
+  eq(JSON.stringify(first.line), JSON.stringify({ ok: true, genesis: entries[0].hash, written: true }), "...printing ok, the entry's hash and written: true on one line");
+  eq(subject(repo), "chore: clean-room genesis", "...and commits it as chore: clean-room genesis");
+  const bytes = logBytes(repo);
+  const at = head(repo);
+  const second = runGenesis(repo);
+  eq(JSON.stringify(second.line), JSON.stringify({ ok: true, genesis: entries[0].hash, written: false }), "a second --genesis prints written: false");
+  ok(logBytes(repo) === bytes && head(repo) === at, "...and appends nothing (log byte-identical, HEAD unmoved)");
+
+  const noneDue = (name, repo, re) => {
+    const h = head(repo);
+    const r = runGenesis(repo);
+    ok(r.status === 0 && r.line?.ok === true && r.line.genesis === null && r.line.written === false && re.test(r.line.reason ?? ""), `none due: ${name}`);
+    ok(!hasFile(repo, ".kukulu/cleanroom/log.jsonl") && head(repo) === h, "...no log file, HEAD unmoved");
+  };
+  {
+    const r = cleanroomRepo();
+    git(r, ["rm", "-q", "docs/SPEC.md"]);
+    git(r, ["commit", "-qm", "drop the spec"]);
+    noneDue("no docs/SPEC.md", r, /docs\/SPEC\.md is missing/);
+  }
+  noneDue("no policy file", plannedRepo(), /^no clean-room policy at docs\/cleanroom\.json; without one the flight runs in general mode and has no genesis$/);
+  {
+    const r = cleanroomRepo();
+    setState(r, { cleanroom: { mode: "general" } });
+    noneDue("a mode break", r, /clean-room coverage is broken/);
+  }
+  {
+    const r = cleanroomRepo();
+    setState(r, { halted: "stopped by a test" });
+    noneDue("a halted flight", r, /stopped by a test/);
+  }
+  {
+    const r = cleanroomRepo();
+    setState(r, { awaitingSigning: { unsigned: 2, first: "abcdef1234" } });
+    noneDue("a flight awaiting signing", r, /awaiting signing: 2 unsigned commit/);
+  }
+  {
+    const r = cleanroomRepo();
+    writeFile(r, "docs/flights/old/SPEC.md", readFile(r, "docs/SPEC.md"));
+    git(r, ["add", "-A"]);
+    git(r, ["commit", "-qm", "archive"]);
+    setState(r, { archived: { dir: "docs/flights/old", slug: "old" } });
+    noneDue("an archived flight whose spec has not changed", r, /flight old is archived in docs\/flights\/old/);
+  }
+  {
+    const r = cleanroomRepo();
+    ok(runGenesis(r).line.written === true, "(setup) a genesis is written");
+    setState(r, { halted: "stopped by a test" });
+    const again = runGenesis(r);
+    eq(again.line?.written + "|" + (again.line?.genesis === logOf(r)[0].hash), "false|true", "a halted flight that has a genesis answers written: false");
+  }
+  {
+    const r = cleanroomRepo({ policy: JSON.stringify({ ...JSON.parse(EXAMPLE), runners: { locality: "local" } }) });
+    const h = head(r);
+    const res = runGenesis(r);
+    ok(res.status === 1 && res.line?.ok === false && /^clean-room genesis refused: routing: planner resolves to opus on runner anthropic \(locality remote\)/.test(res.line.error), "a routing refusal exits 1 with kukulu_next's text and writes nothing");
+    ok(!hasFile(r, ".kukulu/cleanroom/log.jsonl") && head(r) === h, "...no log, HEAD unmoved");
+  }
+  {
+    const a = cleanroomRepo();
+    const b = cleanroomRepo();
+    const keyFile = path.join(mkDir("kukulu-key-"), "ed25519.pem");
+    const env = { KUKULU_CLEANROOM_KEY: keyFile };
+    runGenesis(a, env);
+    await live(b, async ({ call }) => { await call("kukulu_next"); }, { env });
+    const strip = (e) => { const { head: _h, ...data } = e.data; return JSON.stringify({ keys: Object.keys(e), stage: e.stage, role: e.role, data }); };
+    eq(strip(logOf(a)[0]), strip(logOf(b)[0]), "a genesis written by --genesis and one written by kukulu_next have the same keys and the same data apart from head");
+  }
+  {
+    const r = cleanroomRepo();
+    runGenesis(r);
+    await live(r, async ({ call }) => {
+      const n = await call("kukulu_next");
+      ok(n.gate?.ok === true, "kukulu_next after --genesis passes its gate");
+      eq(logOf(r).filter((e) => e.kind === "genesis").length, 1, "...and writes no second genesis");
+    });
+  }
 }
 
 finish();

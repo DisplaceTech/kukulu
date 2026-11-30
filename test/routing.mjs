@@ -35,9 +35,14 @@ for (const [config, want, label] of [[{}, true, "config_show reports archive tru
   });
 }
 
+await withServer(plannedRepo({ config: { policies: { holdUnclassified: "yes" } } }), async ({ call }) => {
+  isError(await call("kukulu_status"), /policies\.holdUnclassified must be a boolean/, "policies.holdUnclassified: \"yes\" is refused");
+});
+
 await withServer(plannedRepo({ config: {} }), async ({ call }) => {
   const cs = await call("kukulu_config_show");
-  eq(cs.policies.finalize + "|" + Object.keys(cs.policies).length, "ready|9", "kukulu_config_show reports finalize ready with no policies block");
+  eq(cs.policies.finalize + "|" + Object.keys(cs.policies).length, "ready|10", "kukulu_config_show reports finalize ready with no policies block");
+  eq(cs.policies.holdUnclassified + "|" + cs.policySources.holdUnclassified, "false|default", "kukulu_config_show reports holdUnclassified false by default");
 });
 
 // ---------------------------------------------------------------- runners (A-01)
@@ -103,7 +108,8 @@ for (const [runners, re, label] of [
   const limit = JSON.parse(fs.readFileSync(path.join(ROOT, ".mcp.json"), "utf8")).mcpServers.kukulu.timeout;
   const A = (extra) => ({ a: { endpoint: "http://h:1", locality: "local", match: ["x/"], ...extra } });
   for (const [runners, re, label] of [
-    [A({ activate: "hot" }), /runners\.a\.activate must be "none" or "warm"/, "runners.<name>.activate 'hot' is refused"],
+    [A({ activate: "hot" }), /runners\.a\.activate must be "none", "warm" or "shape"$/, "activate \"hot\" is refused with the three legal values"],
+    [{ a: { match: ["x/"], activate: "shape" } }, /runners\.a\.activate is "shape" but the runner has no endpoint to send the request to; add endpoint, or set activate to "none"/, "activate shape without an endpoint is refused"],
     [A({ activateTimeoutMs: 999 }), /runners\.a\.activateTimeoutMs must be an integer of at least 1000/, "activateTimeoutMs 999 is refused"],
     [A({ activateTimeoutMs: 1000.5 }), /runners\.a\.activateTimeoutMs must be an integer of at least 1000/, "activateTimeoutMs 1000.5 is refused"],
     [A({ activateTimeoutMs: limit }), new RegExp(`runners\\.a\\.activateTimeoutMs \\(${limit} ms\\) is at or above the MCP timeout \\(${limit} ms from \\.mcp\\.json\\); the client would abort kukulu_next first\\. Lower it, or raise the timeout`), "activateTimeoutMs at the MCP timeout is refused"],
@@ -117,6 +123,19 @@ for (const [runners, re, label] of [
       isError(await call("kukulu_config_show"), re, label);
     });
   }
+  {
+    // the default timeout is itself checked against the limit for a shape runner, as for a warm one
+    const plugin = tempPlugin();
+    fs.writeFileSync(path.join(plugin, ".mcp.json"), JSON.stringify({ mcpServers: { kukulu: { command: "node", args: ["${CLAUDE_PLUGIN_ROOT}/mcp/server.mjs"], timeout: 1500000 } } }));
+    await withServer(plannedRepo(), async ({ call }) => {
+      isError(await call("kukulu_config_show"), /runners\.a\.activateTimeoutMs \(\d+ ms\) is at or above the MCP timeout \(1500000 ms from \.mcp\.json\)/, "activate shape with the default timeout at the MCP limit is refused");
+    }, { server: path.join(plugin, "mcp", "server.mjs"), env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: A({ activate: "shape" }) }) } });
+  }
+  await withRunners({ runners: { ...RUNNERS_OK, ...A({ activate: "shape" }) }, roles: { implementer: { model: "x/m" } } }, async ({ call }) => {
+    const cfg = await call("kukulu_config_show");
+    eq(cfg.roles.implementer.activate, "shape", "a shape runner shows activate shape in config_show");
+    like(cfg.table ?? JSON.stringify(cfg), /\| x\/m \| a \| m \| shape \|/, "...and in the routing table");
+  });
   await withRunners({ runners: A({ activateTimeoutMs: limit - 1 }) }, async ({ call }) => {
     ok(!(await call("kukulu_config_show")).error, "an activateTimeoutMs one below the MCP timeout is accepted");
   });
@@ -241,6 +260,241 @@ for (const [value, got, label] of [
   });
 }
 
+// ---------------------------------------------------------------- the agent file names the served id (P2-05)
+
+{
+  const modelOf = (repo, role) => splitFrontmatter(readFile(repo, AGENT_FILE(role))).frontmatter.model;
+  const roles = {
+    planner: { model: "opus" },
+    implementer: { model: "spark/qwen38-27b" },
+    reviewer: { model: "spark/big-one" },
+    summarizer: { model: "nobody/knows" },
+  };
+  const runners = { spark: { ...RUNNERS_OK.spark, servedAs: { "spark/qwen38-27b": "spark/qwen38-27b" } }, "spark-big": { ...RUNNERS_OK["spark-big"], servedAs: { "spark/big-one": "custom-big" } } };
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_agents_sync");
+    eq(modelOf(repo, "reviewer"), "custom-big", "a servedAs entry is what the file names");
+    eq(modelOf(repo, "implementer"), "spark/qwen38-27b", "a servedAs entry mapping the model string to itself keeps the string");
+    eq(modelOf(repo, "planner"), "opus", "an Anthropic alias is unchanged");
+    eq(modelOf(repo, "summarizer"), "nobody/knows", "a model no runner matches is unchanged");
+    const n = await call("kukulu_next");
+    eq(n.model, "spark/qwen38-27b", "kukulu_next's model is still the model string");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners, roles }) } });
+  const plain = plannedRepo();
+  await withServer(plain, async ({ call }) => {
+    await call("kukulu_agents_sync");
+    eq(modelOf(plain, "implementer"), "qwen38-27b", "a role on spark/qwen38-27b with prefix spark/ renders model: qwen38-27b");
+    const file = AGENT_FILE("implementer");
+    writeFile(plain, file, readFile(plain, file).replace("model: qwen38-27b", "model: spark/qwen38-27b"));
+    ok((await call("kukulu_config_show")).agentsStale.includes("implementer"), "an agent file written with the prefixed string is reported stale");
+    const r = await call("kukulu_agents_sync");
+    eq(r.changed.join(",") + "|" + modelOf(plain, "implementer"), "implementer|qwen38-27b", "...and a sync rewrites it");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: RUNNERS_OK, roles }) } });
+}
+
+// ---------------------------------------------------------------- session: what the session will send (P2-06)
+
+{
+  const CLEAR = { ANTHROPIC_BASE_URL: "", ANTHROPIC_DEFAULT_SONNET_MODEL: "", ANTHROPIC_DEFAULT_OPUS_MODEL: "", ANTHROPIC_DEFAULT_HAIKU_MODEL: "", ANTHROPIC_MODEL: "", ANTHROPIC_AUTH_TOKEN: "", ANTHROPIC_API_KEY: "", KUKULU_SANDBOX: "" };
+  const sessionOf = async (env, tool = "kukulu_config_show", roles = {}) => {
+    const repo = plannedRepo();
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call(tool); }, { env: { ...CLEAR, ...env, KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { roles }) } });
+    return out;
+  };
+  const MAPPED = { ANTHROPIC_DEFAULT_SONNET_MODEL: "s", ANTHROPIC_DEFAULT_OPUS_MODEL: "o", ANTHROPIC_DEFAULT_HAIKU_MODEL: "h" };
+
+  const a = await sessionOf({ ANTHROPIC_BASE_URL: "http://user:pw@router.local:3456/v1?x=1", ...MAPPED, ANTHROPIC_MODEL: "m" });
+  eq(JSON.stringify(a.session.aliases) + "|" + a.session.baseUrl + "|" + a.session.model, '{"sonnet":"s","opus":"o","haiku":"h"}|router.local:3456|m', "session reports the base URL's host and port and the three aliases");
+  eq(a.session.notes.filter((n) => /not mapped/.test(n)).length, 0, "...with no alias note when all three are mapped");
+  const none = await sessionOf({});
+  eq(none.session.baseUrl + "|" + none.session.notes.filter((n) => /alias/.test(n)).length, "null|0", "no base URL gives baseUrl null and no alias note");
+  const one = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ANTHROPIC_DEFAULT_SONNET_MODEL: "s", ANTHROPIC_DEFAULT_HAIKU_MODEL: "h" });
+  eq(one.session.notes[0], "this session sends its requests to router.local:3456, and the opus alias is not mapped (ANTHROPIC_DEFAULT_OPUS_MODEL is unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the variable to a model the runner serves", "one unmapped alias gives the one-alias line");
+  const three = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456" });
+  eq(three.session.notes[0], "this session sends its requests to router.local:3456, and the sonnet, opus and haiku aliases are not mapped (ANTHROPIC_DEFAULT_SONNET_MODEL, ANTHROPIC_DEFAULT_OPUS_MODEL and ANTHROPIC_DEFAULT_HAIKU_MODEL are unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the variables to models the runner serves", "three unmapped aliases give one line naming all three");
+  const two = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ANTHROPIC_DEFAULT_OPUS_MODEL: "o" });
+  like(two.session.notes[0], /the sonnet and haiku aliases are not mapped \(ANTHROPIC_DEFAULT_SONNET_MODEL and ANTHROPIC_DEFAULT_HAIKU_MODEL are unset\)\./, "two give the two-alias wording");
+  const home = await sessionOf({ ANTHROPIC_BASE_URL: "https://api.anthropic.com" });
+  eq(home.session.notes.filter((n) => /alias|anthropic runner/.test(n)).length, 0, "api.anthropic.com as the base URL gives no alias note");
+  const routed = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456", ...MAPPED });
+  eq(routed.session.notes.join("|").includes("planner is routed to opus on the anthropic runner, but this session sends every request to router.local:3456"), true, "a role on the anthropic runner behind another base URL is noted");
+  const same = await sessionOf({}, "kukulu_config_show", { implementer: { model: "x/m" }, reviewer: { model: "x/m" } });
+  eq(same.session.notes.includes("the reviewer and the implementer are both x/m; general mode allows it, and a review by the implementer's own model has been seen to pass faults an independent check found"), true, "the reviewer on the implementer's model is noted");
+  const differ = await sessionOf({}, "kukulu_config_show", { implementer: { model: "x/m" }, reviewer: { model: "x/n" } });
+  eq(differ.session.notes.filter((n) => /both/.test(n)).length, 0, "...and not when they differ");
+  const secret = await sessionOf({ ANTHROPIC_BASE_URL: "http://uuser:URLPASS-77@router.local:3456", ANTHROPIC_AUTH_TOKEN: "TOKEN-MARKER-1", ANTHROPIC_API_KEY: "KEY-MARKER-2", ...MAPPED });
+  ok(!JSON.stringify(secret).match(/TOKEN-MARKER-1|KEY-MARKER-2|URLPASS-77|uuser/), "a token variable's value is never in the result");
+  const sandboxed = await sessionOf({ KUKULU_SANDBOX: "kukulu-x", KUKULU_SANDBOX_ENGINE: "docker", ANTHROPIC_BASE_URL: "http://router.local:3456" });
+  eq(sandboxed.session, null, "session is null with KUKULU_SANDBOX set");
+  const sync = await sessionOf({ ANTHROPIC_BASE_URL: "http://router.local:3456" }, "kukulu_agents_sync");
+  eq(JSON.stringify(sync.session), JSON.stringify(three.session), "kukulu_agents_sync carries the same session");
+}
+
+// ---------------------------------------------------------------- a runner's effort level (P2-07)
+
+{
+  const A = (extra) => ({ a: { endpoint: "http://h:1", locality: "local", match: ["x/"], ...extra } });
+  await withRunners({ runners: A({ effort: "extreme" }) }, async ({ call }) => {
+    isError(await call("kukulu_config_show"), /runners\.a\.effort must be one of low, medium, high, xhigh, max$/, "runners.a.effort \"extreme\" is refused with the five levels");
+  });
+  const roles = { implementer: { model: "x/m", effort: "low" }, reviewer: { model: "y/n" } };
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    const cfg = await call("kukulu_config_show");
+    eq(cfg.roles.implementer.effort + "|" + cfg.roles.implementer.source.effort, "high|runner", "kukulu_config_show reports the role's effort and its source runner");
+    eq(cfg.effortDropped.implementer, "low", "the role's own effort is still listed in effortDropped");
+    like(cfg.table, /\| implementer \| kukulu-implementer \| x\/m \| a \| m \| none \| high \| model:global effort:runner \|/, "the routing table shows the runner's level with source effort:runner");
+    await call("kukulu_agents_sync");
+    eq(splitFrontmatter(readFile(repo, AGENT_FILE("implementer"))).frontmatter.effort, "high", "a role on a runner with effort gets effort: <level> in its agent file");
+    eq(splitFrontmatter(readFile(repo, AGENT_FILE("reviewer"))).frontmatter.effort, undefined, "a runner without effort renders no effort line");
+  }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { runners: { ...A({ effort: "high" }), b: { endpoint: "http://h:2", locality: "local", match: ["y/"] } }, roles }) } });
+}
+
+// ---------------------------------------------------------------- permissions in the global file (P3-01)
+
+{
+  const refused = async (obj, re, label) => {
+    await withRunners(obj, async ({ call }) => {
+      isError(await call("kukulu_config_show"), re, label);
+    });
+  };
+  const gp = (cfgObj) => (p) => new RegExp(p);
+  await refused({ permissions: [] }, /^global config \S+ permissions must be an object$/, "permissions that is an array is refused");
+  await refused({ permissions: { moad: "x" } }, /^global config \S+ permissions has an unknown key 'moad'$/, "an unknown permissions key is refused");
+  await refused({ permissions: { allow: ["Read", ""] } }, /^global config \S+ permissions\.allow must be an array of non-empty strings with no newline$/, "permissions.allow with an empty string is refused");
+  await refused({ permissions: { allow: ["Read\nBash"] } }, /^global config \S+ permissions\.allow must be an array of non-empty strings with no newline$/, "...with a newline is refused");
+  await refused({ permissions: { allow: "Read" } }, /permissions\.allow must be an array of non-empty strings/, "...and a string instead of an array");
+  for (const mode of ["auto", "bypassPermissions"]) {
+    await refused({ permissions: { mode } }, new RegExp(`^permissions\\.mode "${mode}" is not written: Claude Code does not apply it from a project's local settings\\. Start the session with --permission-mode ${mode} yourself, or choose default, acceptEdits or dontAsk$`), `permissions.mode ${mode} is refused with the text`);
+  }
+  await refused({ permissions: { mode: "plan" } }, /^global config \S+ permissions\.mode must be one of default, acceptEdits, dontAsk$/, "permissions.mode plan is refused");
+  for (const [i, rule] of ["Bash", "Bash(*)", "Bash(:*)", "Bash(**)"].entries()) {
+    await refused({ permissions: { allow: ["Read", ...Array(0), rule] } }, new RegExp(`^permissions\\.allow\\[1\\] \\("${rule.replace(/[()*]/g, "\\$&")}"\\) allows every Bash command\\. Name the commands the flight needs, for example "Bash\\(npm test \\*\\)"$`), `${rule} is refused with the text`);
+  }
+  await refused({ profiles: { fast: { permissions: { mode: "plan" } } } }, /^global config \S+ profiles\.fast\.permissions\.mode must be one of default, acceptEdits, dontAsk$/, "a profile's bad permissions block names the profile");
+
+  await withRunners({ permissions: { mode: "dontAsk", allow: ["Bash(npm test *)"] } }, async ({ call }) => {
+    const p = (await call("kukulu_config_show")).permissions;
+    eq(JSON.stringify(p), '{"mode":"dontAsk","allow":["Bash(npm test *)"],"source":{"mode":"global","allow":"global"}}', "kukulu_config_show reports the global mode and allow list with source global");
+  });
+  await withRunners({ permissions: { mode: "dontAsk", allow: ["Bash(npm test *)"] }, profile: "fast", profiles: { fast: { permissions: { allow: ["Bash(make *)"] } } } }, async ({ call }) => {
+    const p = (await call("kukulu_config_show")).permissions;
+    eq(JSON.stringify(p), '{"mode":"dontAsk","allow":["Bash(make *)"],"source":{"mode":"global","allow":"profile:fast"}}', "a profile's permissions replace the global ones key by key");
+  });
+  await withRunners({}, async ({ call }) => {
+    eq(JSON.stringify((await call("kukulu_config_show")).permissions), '{"mode":null,"allow":[],"source":{"mode":"default","allow":"default"}}', "no permissions block resolves to mode null and an empty list");
+  });
+}
+
+// ---------------------------------------------------------------- the sync writes the allow list and the mode (P3-02)
+
+{
+  const READ = `Read(/${ROOT}/**)`;
+  const SETTINGS = ".claude/settings.local.json";
+  const RECORD = ".claude/kukulu-permissions.json";
+  const syncWith = async (repo, permissions) => {
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call("kukulu_agents_sync"); }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), permissions === undefined ? {} : { permissions }) } });
+    return out;
+  };
+  const settingsOf = (repo) => JSON.parse(readFile(repo, SETTINGS));
+
+  {
+    const repo = plannedRepo();
+    const first = await syncWith(repo, undefined);
+    eq(settingsOf(repo).permissions.allow.filter((x) => x === READ).length + "|" + first.settings.allowAdded.join(","), `1|${READ}`, "a sync writes the plugin-root Read rule once");
+    const second = await syncWith(repo, undefined);
+    eq(settingsOf(repo).permissions.allow.filter((x) => x === READ).length + "|" + second.settings.allowAdded.length, "1|0", "...a second sync adds no second entry and reports no allowAdded");
+    ok(READ.startsWith("Read(//"), "(the rule's absolute path begins with a second slash)");
+  }
+  {
+    const repo = plannedRepo();
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(npm test *)"] });
+    const f = settingsOf(repo);
+    eq(f.permissions.defaultMode + "|" + f.permissions.allow.includes("Bash(npm test *)"), "dontAsk|true", "the configured rules and mode are written");
+    eq(JSON.stringify(r.settings), JSON.stringify({ allowAdded: [READ, "Bash(npm test *)"], allowRemoved: [], defaultMode: "dontAsk", env: "added" }), "...and reported in settings");
+    eq(JSON.stringify(JSON.parse(readFile(repo, RECORD))), JSON.stringify({ allow: [READ, "Bash(npm test *)"], defaultMode: "dontAsk", env: ["CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS"] }), "the record file lists what was added");
+    ok(readFile(repo, ".git/info/exclude").split("\n").includes(RECORD) && git(repo, ["status", "--porcelain"]) === "", "the record file is excluded from git");
+    const dropped = await syncWith(repo, {});
+    eq(JSON.stringify(dropped.settings.allowRemoved) + "|" + dropped.settings.defaultMode + "|" + settingsOf(repo).permissions.allow.includes("Bash(npm test *)") + "|" + ("defaultMode" in settingsOf(repo).permissions), '["Bash(npm test *)"]|removed|false|false', "a rule removed from the config is removed from the file and reported in allowRemoved, and a mode no longer configured is removed and reported removed");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, JSON.stringify({ permissions: { allow: ["Bash(make *)"], defaultMode: "plan" } }));
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(make *)"] });
+    eq(r.settings.defaultMode + "|" + settingsOf(repo).permissions.defaultMode + "|" + r.settings.allowAdded.includes("Bash(make *)"), "unchanged|plan|false", "an operator's own defaultMode is left alone and reported unchanged");
+    eq(JSON.parse(readFile(repo, RECORD)).allow.includes("Bash(make *)") + "|" + JSON.parse(readFile(repo, RECORD)).defaultMode, "false|null", "...and neither it nor an operator's own rule is recorded");
+    await syncWith(repo, {});
+    eq(settingsOf(repo).permissions.allow.includes("Bash(make *)") + "|" + settingsOf(repo).permissions.defaultMode, "true|plan", "an operator's own rule is left alone after the config drops it");
+  }
+  {
+    const repo = plannedRepo();
+    await syncWith(repo, { mode: "dontAsk" });
+    writeFile(repo, SETTINGS, JSON.stringify({ ...settingsOf(repo), permissions: { ...settingsOf(repo).permissions, defaultMode: "default" } }));
+    const r = await syncWith(repo, { mode: "acceptEdits" });
+    eq(r.settings.defaultMode + "|" + settingsOf(repo).permissions.defaultMode + "|" + JSON.parse(readFile(repo, RECORD)).defaultMode, "unchanged|default|null", "a defaultMode the operator changed after a sync is left alone");
+  }
+  {
+    const repo = plannedRepo();
+    await syncWith(repo, { allow: ["Bash(make *)"] });
+    const before = readFile(repo, SETTINGS);
+    const recordBefore = readFile(repo, RECORD);
+    await withServer(repo, async ({ call }) => {
+      isError(await call("kukulu_agents_sync"), /permissions\.mode "auto" is not written/, "(setup) a refused sync");
+    }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { permissions: { mode: "auto", allow: ["Bash(other *)"] } }) } });
+    eq(readFile(repo, SETTINGS) === before && readFile(repo, RECORD) === recordBefore, true, "a refused sync leaves settings.local.json byte-identical and the record unwritten");
+    const fresh = plannedRepo();
+    await withServer(fresh, async ({ call }) => { isError(await call("kukulu_agents_sync"), /permissions\.mode "auto" is not written/); }, { env: { KUKULU_CONFIG: writeGlobalConfig(cfgDir(), { permissions: { mode: "auto" } }) } });
+    ok(!hasFile(fresh, RECORD) && !hasFile(fresh, SETTINGS), "...and writes no record or settings file");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, "{ not json");
+    const r = await syncWith(repo, { mode: "dontAsk", allow: ["Bash(make *)"] });
+    eq(r.permissions.startsWith("failed:") + "|" + r.settings + "|" + readFile(repo, SETTINGS) + "|" + hasFile(repo, RECORD), "true|null|{ not json|false", "an invalid settings.local.json is never overwritten, permissions starts failed: and settings is null");
+  }
+  {
+    const repo = plannedRepo();
+    writeFile(repo, SETTINGS, JSON.stringify({ theme: "dark", env: { KEEP: "1" }, permissions: { deny: ["Read(.env)"], allow: ["Bash(x *)"] } }));
+    await syncWith(repo, { mode: "acceptEdits", allow: ["Bash(y *)"] });
+    const f = settingsOf(repo);
+    eq(f.theme + "|" + f.env.KEEP + "|" + JSON.stringify(f.permissions.deny) + "|" + f.permissions.allow.slice(0, 1), 'dark|1|["Read(.env)"]|Bash(x *)', "every other key of the settings file survives a sync");
+  }
+}
+
+// ---------------------------------------------------------------- the headless ceiling (P3-03)
+
+{
+  const VAR = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+  const SETTINGS = ".claude/settings.local.json";
+  const RECORD = ".claude/kukulu-permissions.json";
+  const run = async (repo, env = {}, tool = "kukulu_agents_sync") => {
+    let out;
+    await withServer(repo, async ({ call }) => { out = await call(tool); }, { env: { ANTHROPIC_BASE_URL: "", [VAR]: "", KUKULU_CONFIG: writeGlobalConfig(cfgDir(), {}), ...env } });
+    return out;
+  };
+  const repo = plannedRepo();
+  const first = await run(repo);
+  eq(first.settings.env + "|" + JSON.parse(readFile(repo, SETTINGS)).env[VAR], "added|0", "a sync adds the env key once and reports added");
+  eq((await run(repo)).settings.env, "present", "...then present");
+  eq(JSON.stringify(JSON.parse(readFile(repo, RECORD)).env), `["${VAR}"]`, "the record lists the env key");
+
+  const own = plannedRepo();
+  writeFile(own, SETTINGS, JSON.stringify({ env: { [VAR]: "600000", KEEP: "1" } }));
+  const kept = await run(own);
+  eq(kept.settings.env + "|" + JSON.parse(readFile(own, SETTINGS)).env[VAR] + "|" + JSON.parse(readFile(own, SETTINGS)).env.KEEP + "|" + JSON.stringify(JSON.parse(readFile(own, RECORD)).env), 'kept: 600000|600000|1|[]', "an operator's value is kept and reported kept: <value>, and is not recorded");
+
+  const unset = await run(plannedRepo(), {}, "kukulu_config_show");
+  const zero = await run(plannedRepo(), { [VAR]: "0" }, "kukulu_config_show");
+  const other = await run(plannedRepo(), { [VAR]: "600000" }, "kukulu_config_show");
+  eq(unset.session.headlessCeiling + "|" + zero.session.headlessCeiling + "|" + other.session.headlessCeiling, "null|0|600000", "session.headlessCeiling is the variable's value, or null");
+  const NOTE = /^CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is not 0 in this session\. If it is headless \(claude -p\), the harness stops a stage ten minutes after the controller's last turn\. It is now in \.claude\/settings\.local\.json for the next session; for this one, export it and start again$/;
+  ok(NOTE.test(unset.session.notes.at(-1)) && NOTE.test(other.session.notes.at(-1)), "the ceiling note is present, and last, when the variable is unset or not 0");
+  ok(!zero.session.notes.some((n) => /CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS/.test(n)), "...and absent when it is 0");
+}
+
 // ---------------------------------------------------------------- the MCP allow rule
 
 {
@@ -250,15 +504,15 @@ for (const [value, got, label] of [
     const r = await call("kukulu_agents_sync");
     eq(r.permissions, "added", "the first sync adds the allow rule");
     const settings = JSON.parse(readFile(repo, ".claude/settings.local.json"));
-    eq(settings.permissions.allow.join(","), "mcp__plugin_kukulu_kukulu", "settings.local.json carries exactly the one rule");
+    eq(settings.permissions.allow.join(","), `mcp__plugin_kukulu_kukulu,Read(/${ROOT}/**)`, "settings.local.json carries the MCP rule and the plugin-root read rule");
     eq((await call("kukulu_config_show")).permissionRule, "present", "config_show now reports it present");
 
     const r2 = await call("kukulu_agents_sync");
     eq(r2.permissions, "present", "a second sync reports the rule already present and writes nothing new");
     eq(
       JSON.parse(readFile(repo, ".claude/settings.local.json")).permissions.allow.length,
-      1,
-      "the rule is not duplicated",
+      2,
+      "neither rule is duplicated",
     );
   });
 }
@@ -276,7 +530,7 @@ for (const [value, got, label] of [
     eq(r.permissions, "added", "the rule is added alongside what was already there");
     const settings = JSON.parse(readFile(repo, ".claude/settings.local.json"));
     eq(settings.theme, "dark", "an unrelated top-level key survives");
-    eq(settings.permissions.allow.join(","), "Bash(npm test),mcp__plugin_kukulu_kukulu", "an existing allow entry survives, and the rule is appended");
+    eq(settings.permissions.allow.join(","), `Bash(npm test),mcp__plugin_kukulu_kukulu,Read(/${ROOT}/**)`, "an existing allow entry survives, and the rules are appended");
     eq(settings.permissions.deny.join(","), "Bash(rm -rf /)", "an existing deny list survives untouched");
   });
 }
@@ -291,7 +545,7 @@ for (const [value, got, label] of [
     eq((await call("kukulu_config_show")).permissionRule, "present", "config_show honours the committed settings.json too");
     const r = await call("kukulu_agents_sync");
     eq(r.permissions, "present", "sync reports present and writes nothing");
-    ok(!hasFile(repo, ".claude/settings.local.json"), "no local settings file is created when the committed one already covers it");
+    ok(!hasFile(repo, ".claude/settings.local.json") || !JSON.parse(readFile(repo, ".claude/settings.local.json")).permissions.allow.includes("mcp__plugin_kukulu_kukulu"), "the MCP rule is not written to a local settings file when the committed one already covers it");
   });
 }
 
@@ -989,6 +1243,102 @@ for (const [value, got, label] of [
     ok(real.status === 0 && real.json.served.length > 0, "a real runner answers --models with a non-empty served list");
   } else {
     console.log("# skipped: set KUKULU_RUNNER_IT=1 and KUKULU_RUNNER_IT_ENDPOINT=<url> to probe a real runner");
+  }
+}
+
+// ---------------------------------------------------------------- scripts/runner-probe.mjs --shape (P2-01)
+
+{
+  const PROBE = path.join(ROOT, "scripts", "runner-probe.mjs");
+  const { spawn } = await import("node:child_process");
+  const http = await import("node:http");
+  const { SHAPE_MAX_TOKENS, HARNESS_SHAPE } = await import("../scripts/runner-probe.mjs");
+  const run = (args, env = {}) => new Promise((resolve) => {
+    const p = spawn(process.execPath, [PROBE, ...args], { env: { PATH: process.env.PATH, ...env } });
+    let stdout = "";
+    let stderr = "";
+    p.stdout.on("data", (d) => { stdout += d; });
+    p.stderr.on("data", (d) => { stderr += d; });
+    p.on("close", (status) => resolve({ status, stdout, stderr, json: (() => { try { return JSON.parse(stdout); } catch { return null; } })() }));
+  });
+  const serve = async (handler) => {
+    const seen = [];
+    const server = http.createServer((req, res) => {
+      let body = "";
+      req.on("data", (d) => { body += d; });
+      req.on("end", () => { seen.push({ method: req.method, url: req.url, headers: req.headers, body }); handler(req, res, body); });
+    });
+    await new Promise((r) => server.listen(0, "127.0.0.1", r));
+    return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+  };
+  const reply = (res, status, obj) => { res.writeHead(status, { "content-type": "application/json" }); res.end(JSON.stringify(obj)); };
+  const codeOf = (body) => /The code is ([0-9a-f]+)\./.exec(JSON.parse(body).messages[1].content[0].text)?.[1];
+  const FIXTURES = path.join(ROOT, "test", "fixtures", "runners");
+
+  // answers by the first path segment of the model name the test asks for
+  const fake = await serve((req, res, body) => {
+    const m = JSON.parse(body).model;
+    const code = codeOf(body);
+    if (m === "returns") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code } }] });
+    else if (m === "other") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code: "00000000" } }] });
+    else if (m === "nocode") reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: {} }] });
+    else if (m === "text") reply(res, 200, { model: "served-x", stop_reason: "end_turn", content: [{ type: "text", text: "hello" }] });
+    else if (m === "cut") reply(res, 200, { model: "served-x", stop_reason: "max_tokens", content: [{ type: "text", text: "..." }] });
+    else if (m === "plain") { res.writeHead(200); res.end("not json"); }
+    else if (m === "template") { res.writeHead(400, { "content-type": "application/json" }); res.end(fs.readFileSync(path.join(FIXTURES, "template-error-400.json"), "utf8")); }
+    else if (m === "unknown") { res.writeHead(404, { "content-type": "application/json" }); res.end(fs.readFileSync(path.join(FIXTURES, "unknown-model-404.json"), "utf8")); }
+    else if (m === "echo") { res.writeHead(401); res.end(`bad key ${req.headers["x-api-key"]} / ${req.headers.authorization}`); }
+    else reply(res, 200, { model: "served-x", stop_reason: "tool_use", content: [{ type: "tool_use", name: "kukulu_ready", input: { code } }] });
+  });
+  try {
+    const first = await run(["--endpoint", fake.url, "--shape", "returns"]);
+    const sent = JSON.parse(fake.seen[0].body);
+    eq(typeof sent.system + "|" + sent.messages.map((m) => m.role).join(",") + "|" + sent.messages.every((m) => Array.isArray(m.content) && m.content.length === 1 && m.content[0].type === "text") + "|" + sent.tools.length, "string|user,system|true|1", "the shape request has a string system, the two messages in order with those roles and list content, and exactly one tool");
+    eq(fake.seen[0].method + "|" + fake.seen[0].url + "|" + fake.seen[0].headers["anthropic-version"], "POST|/v1/messages|2023-06-01", "...as POST /v1/messages with the anthropic-version header");
+    eq(sent.max_tokens, SHAPE_MAX_TOKENS, "max_tokens equals the exported SHAPE_MAX_TOKENS");
+    eq(sent.model + "|" + ("tool_choice" in sent), "returns|false", "the model is the served id, and there is no tool_choice");
+    const c1 = codeOf(fake.seen[0].body);
+    await run(["--endpoint", fake.url, "--shape", "returns"]);
+    const c2 = codeOf(fake.seen[1].body);
+    ok(/^[0-9a-f]{8}$/.test(c1) && /^[0-9a-f]{8}$/.test(c2) && c1 !== c2, "the code is eight hex characters and differs between two runs");
+    ok(sent.messages[1].content[0].text.includes(c1) && !JSON.stringify([sent.system, sent.messages[0], sent.tools]).includes(c1), "the code appears only in the later system message");
+    eq(first.json.toolUse + "|" + first.json.delivered, "true|true", "a reply that returns the code gives toolUse true and delivered true");
+    eq(first.json.stop + "|" + first.json.checkedAgainst + "|" + JSON.stringify(first.json.covers) + "|" + first.json.reported + "|" + first.status, `tool_use|${HARNESS_SHAPE.checkedAgainst}|${JSON.stringify(HARNESS_SHAPE.covers)}|served-x|0`, "the success line carries stop, checkedAgainst and covers");
+    eq((await run(["--endpoint", fake.url, "--shape", "other"])).json.delivered, false, "a reply with another code gives delivered false");
+    eq((await run(["--endpoint", fake.url, "--shape", "nocode"])).json.delivered, false, "a tool call with no code gives delivered false");
+    const text = (await run(["--endpoint", fake.url, "--shape", "text"])).json;
+    eq(text.toolUse + "|" + text.delivered + "|" + text.stop, "false|null|end_turn", "a text reply gives toolUse false and delivered null");
+    const cut = (await run(["--endpoint", fake.url, "--shape", "cut"])).json;
+    eq(cut.toolUse + "|" + cut.delivered + "|" + cut.stop, "null|null|max_tokens", "stop_reason max_tokens with no tool block gives toolUse null");
+    const plain = (await run(["--endpoint", fake.url, "--shape", "plain"])).json;
+    eq(plain.ok + "|" + plain.toolUse + "|" + plain.delivered + "|" + plain.stop, "true|false|null|null", "a 2xx body that is not JSON gives toolUse false, delivered null and stop null");
+    const tmpl = await run(["--endpoint", fake.url, "--shape", "template"]);
+    const wording = JSON.parse(fs.readFileSync(path.join(FIXTURES, "template-error-400.json"), "utf8"));
+    eq(tmpl.json.ok + "|" + tmpl.status + "|" + tmpl.json.status, "false|1|400", "the recorded template error gives ok false and exit 1");
+    ok(tmpl.json.error.startsWith("HTTP 400: ") && tmpl.json.error.includes("Unable to generate parser for this template") && tmpl.json.error.includes(wording.error.message.split(" ").slice(0, 4).join(" ")), "...with the error's first words");
+    const unknown = await run(["--endpoint", fake.url, "--shape", "unknown"]);
+    eq(unknown.json.ok + "|" + unknown.json.status + "|" + unknown.status, "false|404|1", "a 404 for an unknown model gives ok false and exit 1");
+    const echoed = await run(["--endpoint", fake.url, "--shape", "echo", "--token-env", "PROBE_TOKEN"], { PROBE_TOKEN: "sekret-456" });
+    const seenToken = fake.seen.at(-1).headers;
+    ok(seenToken["x-api-key"] === "sekret-456" && seenToken.authorization === "Bearer sekret-456" && !echoed.stdout.includes("sekret-456") && echoed.stdout.includes("<redacted>"), "the token reaches the fake in both headers and is absent from the output when the fake echoes it");
+    for (const [name, args] of [
+      ["--shape with no id", ["--endpoint", fake.url, "--shape"]],
+      ["--shape followed by an option", ["--endpoint", fake.url, "--shape", "--timeout-ms", "5"]],
+      ["--shape with --warm", ["--endpoint", fake.url, "--shape", "x", "--warm", "x"]],
+      ["--shape with --models", ["--endpoint", fake.url, "--shape", "x", "--models"]],
+    ]) {
+      const r = await run(args);
+      ok(r.status === 2 && r.stdout === "" && /^usage: node scripts\/runner-probe\.mjs/m.test(r.stderr) && /--shape <served id>/.test(r.stderr), `usage error: ${name} returns 2 with the usage text`);
+    }
+    like((await run(["--endpoint", fake.url, "--shape"])).stderr, /^runner-probe: --shape needs a served model id\n/, "--shape with no id says so");
+  } finally {
+    await fake.close();
+  }
+  if (process.env.KUKULU_RUNNER_IT === "1" && process.env.KUKULU_RUNNER_IT_ENDPOINT) {
+    const list = await run(["--endpoint", process.env.KUKULU_RUNNER_IT_ENDPOINT, "--models"]);
+    const real = await run(["--endpoint", process.env.KUKULU_RUNNER_IT_ENDPOINT, "--shape", list.json?.served?.[0] ?? "unknown"]);
+    console.log(`# shape: toolUse ${real.json?.toolUse}, delivered ${real.json?.delivered}, stop ${real.json?.stop}`);
+    ok(real.json !== null && real.stdout.trim().split("\n").length === 1, "a real runner's --shape prints one JSON line");
   }
 }
 

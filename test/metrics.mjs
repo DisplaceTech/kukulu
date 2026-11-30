@@ -21,17 +21,19 @@ const example = () => ({
   first: "2026-11-14T03:11:15.916Z",
   last: "2026-11-14T04:02:40.101Z",
   activeMs: 1432876,
+  toolMs: 612345,
+  longestToolMs: 88000,
   toolCalls: 388,
   toolErrors: 7,
   apiErrors: 0,
   cost: 4.812345,
 });
 
-eq(METRICS_VERSION, 1, "METRICS_VERSION is 1 and USAGE_KEYS lists the fifteen fields in order");
-eq(USAGE_KEYS.join(","), "v,harness,session,agent,role,stage,round,models,first,last,activeMs,toolCalls,toolErrors,apiErrors,cost", "...in order");
+eq(METRICS_VERSION, 1, "METRICS_VERSION is 1 and USAGE_KEYS lists the seventeen fields in order");
+eq(USAGE_KEYS.join(","), "v,harness,session,agent,role,stage,round,models,first,last,activeMs,toolMs,longestToolMs,toolCalls,toolErrors,apiErrors,cost", "...in order");
 eq(JSON.stringify(validateUsageRecord(example())), "[]", "SPEC B-01's example record is valid");
 {
-  const r = { ...example(), session: null, agent: null, stage: null, round: null, first: null, last: null, activeMs: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null };
+  const r = { ...example(), session: null, agent: null, stage: null, round: null, first: null, last: null, activeMs: null, toolMs: null, longestToolMs: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null };
   eq(JSON.stringify(validateUsageRecord(r)), "[]", "a record with every nullable field null is valid");
 }
 eq(JSON.stringify(validateUsageRecord({ v: 1, harness: "claude-code", session: null, agent: null, role: "controller", error: "unreadable" })), "[]", "an error record is valid");
@@ -50,6 +52,14 @@ bad("role 'operator'", "role", (r) => { r.role = "operator"; });
 bad("round -1", "round", (r) => { r.round = -1; });
 bad("a models entry missing cacheWrite", "models", (r) => { delete r.models["model-a"].cacheWrite; });
 bad("a negative input", "models", (r) => { r.models["model-a"].input = -1; });
+{
+  const { toolMs: _a, longestToolMs: _b, ...legacy } = example();
+  eq(JSON.stringify(validateUsageRecord(legacy)), "[]", "a record with the fifteen keys of 0.9.0 is valid");
+  const half = validateUsageRecord({ ...legacy, toolMs: 5 });
+  ok(half.length === 1 && /^longestToolMs: missing/.test(half[0]), "a record with toolMs and no longestToolMs names the missing key");
+  const negative = validateUsageRecord({ ...example(), toolMs: -1, longestToolMs: 1.5 });
+  ok(negative.some((x) => x.startsWith("toolMs:")) && negative.some((x) => x.startsWith("longestToolMs:")), "toolMs -1 and longestToolMs 1.5 are problems");
+}
 bad("activeMs 1.5", "activeMs", (r) => { r.activeMs = 1.5; });
 bad("cost -1", "cost", (r) => { r.cost = -1; });
 bad("first 'yesterday at noon'", "first", (r) => { r.first = "yesterday at noon"; });
@@ -99,7 +109,7 @@ const withTranscript = (text) => {
       "<synthetic>": { requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       "m-two": { requests: 1, input: 10, output: 5, cacheRead: 5, cacheWrite: 0 },
     },
-    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 17000, toolCalls: 4, toolErrors: 2, apiErrors: 1, cost: null,
+    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 17000, toolMs: null, longestToolMs: null, toolCalls: 4, toolErrors: 2, apiErrors: 1, cost: null,
   };
   eq(JSON.stringify(data), JSON.stringify(want), "the fixture transcript gives the exact usage record");
   eq(JSON.stringify(validateUsageRecord(data)), "[]", "the record passes validateUsageRecord");
@@ -127,6 +137,64 @@ const withTranscript = (text) => {
 {
   const d = stop(stopRepo([{ event: "start", stage: "implement", round: 0 }, { event: "end", stage: "implement", round: 0 }]));
   eq(d.stage, null, "a closed span gives stage null");
+}
+
+// ---------------------------------------------------------------- the logger's scan, exclusion and source (P1-01)
+
+{
+  // 3,000 requests, each a user row, an assistant row and a second assistant row of the same requestId: the first row is
+  // counted once, its active time runs to the last row of the request (3 s), so the sum is 3,000 x 3,000 ms. One
+  // attachment row sits among them (not a conversation row) and one assistant row has no requestId at second 54: it is a
+  // request of its own, 1 s after the assistant row before it.
+  const at = (sec) => new Date(Date.UTC(2026, 10, 14, 10, 0, 0) + sec * 1000).toISOString();
+  const usage = { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 };
+  const rows = [];
+  for (let i = 0; i < 3000; i++) {
+    rows.push({ type: "user", timestamp: at(10 * i), message: { role: "user", content: "x" } });
+    if (i === 3) rows.push({ type: "attachment", timestamp: at(10 * i + 1) });
+    rows.push({ type: "assistant", timestamp: at(10 * i + 2), requestId: `r${i}`, message: { model: "m-one", usage, content: [] } });
+    rows.push({ type: "assistant", timestamp: at(10 * i + 3), requestId: `r${i}`, message: { model: "m-one", usage, content: [] } });
+    if (i === 5) rows.push({ type: "assistant", timestamp: at(10 * i + 4), message: { model: "m-one", usage, content: [] } });
+  }
+  const file = withTranscript(`${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  const started = Date.now();
+  const d = stop(stopRepo(), { agent_transcript_path: file });
+  eq(d.activeMs, 3000 * 3000 + 1000, "a generated transcript of 3,000 requests gives the activeMs the rule gives");
+  eq(d.models["m-one"].requests, 3001, "...counting each requestId once and the row without one on its own");
+  ok(Date.now() - started < 20000, "...in well under the quadratic scan's time (" + (Date.now() - started) + " ms)");
+}
+{
+  const exclude = (repo) => readFile(repo, ".git/info/exclude").split("\n").filter((l) => l.trim() === ".kukulu/metrics/").length;
+  const run = (repo, cwd = repo) => runHook(LOGGER, { hook_event_name: "SubagentStop", agent_type: "kukulu-implementer", agent_transcript_path: FULL, session_id: "s-1", cwd }, { CLAUDE_PROJECT_DIR: cwd, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const repo = plannedRepo();
+  eq(exclude(repo), 0, "(setup) a planned repo's exclude file does not name the metrics directory");
+  run(repo);
+  eq(exclude(repo), 1, "the logger adds .kukulu/metrics/ to .git/info/exclude when it creates the directory");
+  run(repo);
+  eq(exclude(repo), 1, "...once: a second stop adds no second line");
+  eq(git(repo, ["status", "--porcelain", "--untracked-files=all"]).split("\n").filter((l) => l.includes("metrics")).length, 0, "...and git does not see the usage file");
+
+  const main = plannedRepo();
+  const tree = path.join(mkDir("kukulu-wt-"), "tree");
+  git(main, ["worktree", "add", "-q", "-b", "side", tree]);
+  run(main, tree);
+  eq(exclude(main), 1, "a worktree's exclude file is the common one");
+  ok(fs.existsSync(path.join(tree, ".kukulu", "metrics", "usage.jsonl")), "...and the worktree's usage file was written");
+}
+ok(!fs.readFileSync(LOGGER, "utf8").includes("\u016b"), "the logger's source holds no macron letter");
+
+{
+  const spanRepo = (stateRound, timeline) => {
+    const repo = cleanroomRepo();
+    setState(repo, { cleanroom: { genesis: "a".repeat(64) }, round: stateRound, timeline });
+    return repo;
+  };
+  const d = stop(spanRepo(1, [{ event: "start", stage: "review", round: 0 }]), { agent_type: "kukulu-reviewer" });
+  eq(d.stage + "|" + d.round, "review|0", "a reviewer stop after a CHANGES REQUESTED submission carries the span's round, not the state's");
+  const approved = stop(spanRepo(2, [{ event: "end", stage: "implement", round: 1 }, { event: "start", stage: "review", round: 2 }]), { agent_type: "kukulu-reviewer" });
+  eq(approved.round, 2, "an approving review carries the span's round");
+  const closed = stop(spanRepo(1, [{ event: "start", stage: "review", round: 1 }, { event: "end", stage: "review", round: 1 }]));
+  eq(closed.stage + "|" + closed.round, "null|null", "no open span gives stage null and round null");
 }
 
 // ---------------------------------------------------------------- general mode (P0-03)
@@ -163,6 +231,62 @@ const withTranscript = (text) => {
   eq(logOf(cr).filter((e) => e.kind === "usage").length, 1, "...and the chain has the entry");
 }
 
+{
+  const waits = stop(stopRepo(), { agent_transcript_path: path.join(FIXDIR, "tool-waits.jsonl") });
+  eq(waits.toolMs + "|" + waits.longestToolMs, "47000|40000", "two overlapping calls and one long one give the union and the maximum");
+  const none = stop(stopRepo(), { agent_transcript_path: path.join(FIXDIR, "subagent.jsonl") });
+  eq(none.toolMs + "|" + none.longestToolMs, "null|null", "a transcript with no tool result gives null for both");
+  const at = (sec) => `2026-11-27T10:00:${String(sec).padStart(2, "0")}.000Z`;
+  const usage = { input_tokens: 1, output_tokens: 1 };
+  const rows = [
+    { type: "user", timestamp: at(0), message: { role: "user", content: "x" } },
+    { type: "assistant", timestamp: at(1), requestId: "r1", message: { model: "m", usage, content: [{ type: "tool_use", id: "main" }] } },
+    { type: "user", timestamp: at(3), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "main" }] } },
+    { type: "assistant", timestamp: at(4), isSidechain: true, requestId: "r2", message: { model: "m", usage, content: [{ type: "tool_use", id: "side" }] } },
+    { type: "user", timestamp: at(20), isSidechain: true, message: { role: "user", content: [{ type: "tool_result", tool_use_id: "side" }] } },
+  ];
+  const file = withTranscript(`${rows.map((r) => JSON.stringify(r)).join("\n")}\n`);
+  const repo = stopRepo();
+  runHook(LOGGER, { hook_event_name: "Stop", transcript_path: file, session_id: "s-c", cwd: repo }, { CLAUDE_PROJECT_DIR: repo, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const ctl = logOf(repo).filter((e) => e.kind === "usage").at(-1).data;
+  eq(ctl.toolMs + "|" + ctl.longestToolMs, "2000|2000", "the controller's record leaves a sidechain call out of the tool wait");
+}
+
+// ---------------------------------------------------------------- general mode after an archive (P1-03)
+
+{
+  const env = (repo) => ({ CLAUDE_PROJECT_DIR: repo, CLAUDE_PLUGIN_ROOT: ROOT, HOME: mkDir("kukulu-home-") });
+  const lines = (repo) => (fs.existsSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl")) ? fs.readFileSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  const archivedRepo = (base = mkRepo()) => {
+    writeFile(base, "docs/flights/w1/state.json", JSON.stringify({ timeline: [{ event: "start", stage: "summarize", round: 0 }] }));
+    setState(base, { archived: { slug: "w1", dir: "docs/flights/w1", at: "2026-11-14T10:00:00.000Z" } });
+    return base;
+  };
+  const sub = (repo, extra = {}) => runHook(LOGGER, { hook_event_name: "SubagentStop", agent_type: "kukulu-summarizer", agent_transcript_path: FULL, session_id: "s-1", cwd: repo, ...extra }, env(repo));
+  const ctl = (repo, extra = {}) => runHook(LOGGER, { hook_event_name: "Stop", transcript_path: FULL, session_id: "s-1", cwd: repo, ...extra }, env(repo));
+
+  const repo = archivedRepo();
+  const r = sub(repo);
+  eq(r.status + "|" + r.stdout + r.stderr + "|" + lines(repo).length, "0||1", "a summarizer SubagentStop after an archive writes one record");
+  eq(lines(repo)[0].stage + "|" + lines(repo)[0].round + "|" + lines(repo)[0].role, "summarize|0|summarizer", "...with stage summarize, from the archived timeline");
+  ctl(repo);
+  eq(lines(repo).length + "|" + lines(repo).at(-1).role, "2|controller", "a controller Stop whose session is in the file writes one");
+  ctl(repo, { session_id: "s-other" });
+  eq(lines(repo).length, 2, "a Stop of a session not in the file writes nothing");
+  sub(repo, { agent_type: "general-purpose", session_id: "s-other" });
+  eq(lines(repo).length, 2, "another agent type after an archive writes nothing");
+
+  const plain = mkRepo();
+  sub(plain);
+  ctl(plain);
+  ok(!fs.existsSync(path.join(plain, ".kukulu", "metrics")), "a project with neither docs/kukulu.json nor an archive writes nothing");
+
+  const cr = cleanroomRepo();
+  setState(cr, { cleanroom: { genesis: "a".repeat(64) }, archived: { slug: "w1", dir: "docs/flights/w1", at: "2026-11-14T10:00:00.000Z" } });
+  sub(cr);
+  ok(!fs.existsSync(path.join(cr, ".kukulu", "metrics", "usage.jsonl")), "clean-room mode writes nothing to usage.jsonl after an archive");
+}
+
 // ---------------------------------------------------------------- the controller on Stop (P0-04)
 
 {
@@ -180,7 +304,7 @@ const withTranscript = (text) => {
       "<synthetic>": { requests: 1, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
       "m-two": { requests: 1, input: 10, output: 5, cacheRead: 5, cacheWrite: 0 },
     },
-    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 18000, toolCalls: 3, toolErrors: 1, apiErrors: 1, cost: null,
+    first: "2026-11-14T10:00:04.000Z", last: "2026-11-14T10:00:20.000Z", activeMs: 18000, toolMs: null, longestToolMs: null, toolCalls: 3, toolErrors: 1, apiErrors: 1, cost: null,
   };
   eq(JSON.stringify(lines(repo)[0]), JSON.stringify(want), "Stop appends a controller record in general mode");
   eq(JSON.stringify(validateUsageRecord(lines(repo)[0])), "[]", "...and it is valid");
@@ -206,8 +330,8 @@ const withTranscript = (text) => {
   const json = (x) => JSON.stringify(x);
   eq(json(buildMetrics(fixture("v0-8-0.inputs.json"))), json(fixture("v0-8-0.expected.json")), "the recorded v0-8-0 flight builds to its exact metrics");
   const empty = buildMetrics({});
-  eq(Object.keys(empty).join(","), "v,plugin,flight,spec,harness,usage,mode,enforcement,outcome,wall,rounds,roles,totals,tasks,friction,tree", "an empty input builds an object with every top-level key and no throw");
-  eq(Object.keys(buildMetrics()).length, 16, "...also with no argument");
+  eq(Object.keys(empty).join(","), "v,plugin,flight,spec,harness,rates,usage,mode,enforcement,outcome,wall,rounds,roles,totals,tasks,friction,tree", "an empty input builds an object with every top-level key and no throw");
+  eq(Object.keys(buildMetrics()).length, 17, "...also with no argument");
   eq(json(empty.wall), '{"startedAt":null,"endedAt":null,"seconds":null,"stageSeconds":null,"activateSeconds":null,"idleSeconds":null}', "no timeline gives null wall fields");
 
   const at = (sec) => `2026-01-01T00:${String(Math.floor(sec / 60)).padStart(2, "0")}:${String(sec % 60).padStart(2, "0")}.000Z`;
@@ -271,12 +395,12 @@ const withTranscript = (text) => {
   const route = { implementer: { model: "spark/q", runner: "spark", locality: "local", family: "qwen" }, reviewer: { model: "opus", runner: "anthropic", locality: "remote", family: "claude" } };
   const build = (records, extra = {}) => buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records }, ...extra });
 
-  const b = build([rec("implementer", { "q-a": m(3, 100, 40, 10, 5), "q-b": m(1, 20, 10) }), rec("implementer", { "q-a": m(2, 5, 5) }, { activeMs: 5000 })]);
+  const b = build([rec("implementer", { "q-a": m(3, 100, 40, 10, 5), "q-b": m(1, 20, 10) }), rec("implementer", { "q-a": m(2, 5, 5) }, { activeMs: 5000, first: "2026-11-14T10:20:00.000Z" })]);
   eq(json([b.roles.implementer.requests, b.roles.implementer.input, b.roles.implementer.output, b.roles.implementer.cacheRead, b.roles.implementer.cacheWrite]), "[6,125,55,10,5]", "a role's entry sums its records' models");
   eq(json(b.roles.implementer.reported), '["q-a","q-b"]', "...and lists the reported models sorted");
   eq(b.roles.implementer.activeSeconds + "|" + b.roles.implementer.outputPerActiveSecond, "15|3.7", "outputPerActiveSecond is output over active seconds, to one decimal (55 / 15 s)");
   eq(json(b.roles.implementer.toolCalls), "2", "tool counts sum");
-  eq(json(b.roles.summarizer), json({ model: null, runner: null, locality: null, family: null, usage: null, reported: null, requests: null, input: null, output: null, cacheRead: null, cacheWrite: null, activeSeconds: null, outputPerActiveSecond: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null, costSource: null }), "a missing summarizer record gives usage null and every token field null");
+  eq(json(b.roles.summarizer), json({ model: null, runner: null, locality: null, family: null, usage: null, reported: null, requests: null, input: null, output: null, cacheRead: null, cacheWrite: null, activeSeconds: null, outputPerActiveSecond: null, stageSeconds: null, toolSeconds: null, longestToolSeconds: null, otherSeconds: null, toolCalls: null, toolErrors: null, apiErrors: null, cost: null, costSource: null }), "a missing summarizer record gives usage null and every token field null");
   eq(json(b.totals.missing), '["planner","reviewer","summarizer","controller"]', "...and totals.missing lists the roles without records, in order");
   eq(json([b.totals.requests, b.totals.input, b.totals.output]), "[6,125,55]", "totals sum only the roles that have records");
   const none = buildMetrics({});
@@ -308,10 +432,10 @@ const withTranscript = (text) => {
   eq(build([opusRec(), rec("implementer", { "q-a": m(1, 1, 1) })]).totals.cost, null, "...and is null when one of them has no cost");
   eq(buildMetrics({}).totals.cost, null, "...or when no role has records");
   const ctl = build([rec("controller", { x: m(1, 10, 1) }, { session: "A" }), rec("controller", { x: m(2, 30, 2) }, { session: "A" }), rec("controller", { x: m(4, 5, 4) }, { session: "B" })]);
-  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
+  eq(json([ctl.roles.controller.requests, ctl.roles.controller.input, ctl.usage]), json([6, 35, { source: "chain", records: 2, superseded: 0, unread: { unparsed: null, error: 0, invalid: 0, unattributed: null }, chainHead: null }]), "the controller keeps the last record per session and sums across sessions (usage.records counts what was summed)");
   const rep = (source) => buildMetrics({ routing: route, usage: { source, chainHead: null, records: [rec("implementer", { x: m(1, 10, 1) }), rec("implementer", { x: m(3, 30, 3) })] } });
   eq(rep("usage.jsonl").roles.implementer.requests + "|" + rep("usage.jsonl").usage.records, "3|1", "in general mode a later record with the same session, agent and first supersedes the earlier one");
-  eq(rep("chain").roles.implementer.requests + "|" + rep("chain").usage.records, "4|2", "from the chain every role record is summed");
+  eq(rep("chain").roles.implementer.requests + "|" + rep("chain").usage.records + "|" + rep("chain").usage.superseded, "3|1|1", "from the chain the same rule applies: a later stop of the same agent replaces the earlier one (P4-02)");
   const bad = build([rec("implementer", { x: m(1, 1, 1) }), { v: 1, harness: "claude-code", session: null, agent: null, role: "implementer", error: "ENOENT" }, { ...rec("implementer", { x: m(9, 9, 9) }), v: 2 }, "junk", null]);
   eq(bad.roles.implementer.requests + "|" + bad.usage.records, "1|1", "an error record and an invalid record are not counted");
   eq(build([rec("implementer", { x: m(1, 1, 1) }, { activeMs: null })]).roles.implementer.outputPerActiveSecond, null, "outputPerActiveSecond is null without active time");
@@ -434,6 +558,7 @@ const withTranscript = (text) => {
   eq(json(got.records[3]), '{"v":1,"harness":"unknown","session":"s-1","agent":"kukulu-planner","role":"planner","error":"ENOENT: no such file"}', "...an entry holding an error becomes the error form");
   const old = usageFromChain([entry("kukulu-implementer", { models: { a: m(2, 10, 5) }, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", cost: 0.5 })]);
   eq(json(Object.keys(old.records[0])) + "|" + validateUsageRecord(old.records[0]).length, json(USAGE_KEYS) + "|0", "a 0.8.x usage entry still counts, with the missing fields null");
+  eq(json([old.records[0].toolMs, old.records[0].longestToolMs]), "[null,null]", "usageFromChain reads a 0.9.0 usage entry with the two keys null");
   eq(json([old.records[0].activeMs, old.records[0].stage, old.records[0].harness, old.records[0].session]), '[null,null,"unknown","s-1"]', "...");
   eq(usageFromChain([entry("kukulu-implementer", {}, { hash: "1".repeat(64) }), entry("kukulu-reviewer", {}, { hash: "2".repeat(64) })]).chainHead, "2".repeat(64), "chainHead is the last entry's hash");
   eq(usageFromChain([]).chainHead + "|" + usageFromChain(undefined).records.length, "null|0", "...and null for no entries");
@@ -472,7 +597,7 @@ const withTranscript = (text) => {
     eq(metrics.usage.source + "|" + metrics.usage.chainHead + "|" + metrics.usage.records, `chain|${log.at(-1).hash}|3`, "kukulu_metrics in clean-room mode reports usage.source chain and the log's head");
     ok(!("stray" in Object.fromEntries(Object.values(metrics.roles).flatMap((r) => (r.reported ?? []).map((n) => [n, 1])))), "a stray usage.jsonl is not read in clean-room mode");
     eq(metrics.mode + "|" + metrics.enforcement, "clean-room|hook", "mode and enforcement come from the genesis entry");
-    eq(metrics.roles.implementer.requests, 5, "...with the roles summed from the chain (the fixture transcript's five requests)");
+    eq(metrics.roles.implementer.requests, 4, "...with the roles summed from the chain (the fixture transcript's five requests, less its zero-token entry: a refused request is not a request)");
     // after an archive the chain is read from the archived log
     setState(repo, { summarized: true, implemented: true, reviewed: true, verdict: "APPROVED", round: 0 });
     git(repo, ["add", "-A"]);
@@ -594,6 +719,215 @@ const withTranscript = (text) => {
   const fromServer = pairsIn("mcp/server.mjs", "DEFAULT_SIMILARITY_LANGUAGES");
   ok(fromServer.length > 20, "the server's language map was found");
   eq(pairsIn("scripts/compare-flights.mjs", "TREE_LANGUAGES"), fromServer, "the script's language map equals the server's DEFAULT_SIMILARITY_LANGUAGES");
+}
+
+// ---------------------------------------------------------------- tool wait, stage seconds and the rest (P1-05)
+
+{
+  const json = (x) => JSON.stringify(x);
+  const inputs = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "metrics", "tool-wait.inputs.json"), "utf8"));
+  const imp = buildMetrics(inputs).roles.implementer;
+  eq(json([imp.stageSeconds, imp.activeSeconds, imp.toolSeconds, imp.longestToolSeconds, imp.otherSeconds]), "[4800,1500,2100,1800,1200]", "two implement spans and two records give the four values");
+  const short = JSON.parse(JSON.stringify(inputs));
+  short.state.timeline = short.state.timeline.slice(0, 2);
+  short.usage.records[0].activeMs = 2000000;
+  short.usage.records[1].activeMs = 2000000;
+  const neg = buildMetrics(short).roles.implementer;
+  eq(neg.stageSeconds + "|" + neg.otherSeconds, "3600|-2500", "otherSeconds is not clamped");
+  const bare = JSON.parse(JSON.stringify(inputs));
+  delete bare.state.timeline;
+  const noTimeline = buildMetrics(bare).roles.implementer;
+  eq(json([noTimeline.stageSeconds, noTimeline.otherSeconds, noTimeline.toolSeconds]), "[null,null,2100]", "no timeline gives stageSeconds null and otherSeconds null");
+  const old = JSON.parse(JSON.stringify(inputs));
+  for (const r of old.usage.records) { delete r.toolMs; delete r.longestToolMs; }
+  const legacy = buildMetrics(old).roles.implementer;
+  eq(json([legacy.toolSeconds, legacy.longestToolSeconds, legacy.otherSeconds, legacy.stageSeconds]), "[null,null,null,4800]", "records without toolMs give toolSeconds null and otherSeconds null");
+  const ctl = JSON.parse(JSON.stringify(inputs));
+  ctl.usage.records.push({ ...inputs.usage.records[0], role: "controller", agent: null, session: "s-c" });
+  const c = buildMetrics(ctl).roles.controller;
+  eq(json([c.stageSeconds, c.otherSeconds, c.toolSeconds]), "[null,null,2000]", "the controller has no stageSeconds and no otherSeconds");
+  const none = buildMetrics(inputs).roles.planner;
+  eq(json([none.stageSeconds, none.toolSeconds, none.longestToolSeconds, none.otherSeconds]), "[null,null,null,null]", "a role with no record has the four null");
+
+  // the comparison: A has the fields, B is a 0.9.0 file without them
+  const withFields = buildMetrics(inputs);
+  const { stageSeconds: _s, toolSeconds: _t, longestToolSeconds: _l, otherSeconds: _o, ...rest } = withFields.roles.implementer;
+  const nineZero = { ...withFields, roles: { ...withFields.roles, implementer: rest } };
+  const rows = compareMetrics(withFields, nineZero).sections.roles.filter((r) => r.label.startsWith("implementer ") && /stage seconds|tool wait|other/.test(r.label));
+  eq(json(rows.map((r) => [r.label, r.a, r.b, r.diff])), json([["implementer stage seconds", 4800, "not recorded", null], ["implementer tool wait", 2100, "not recorded", null], ["implementer longest tool wait", 1800, "not recorded", null], ["implementer other", 1200, "not recorded", null]]), "a 0.9.0 file shows not recorded in the four rows");
+  const both = compareMetrics(withFields, buildMetrics(old)).sections.roles.find((r) => r.label === "implementer tool wait");
+  eq(json([both.a, both.b]), "[2100,null]", "a file that has the field as null shows n/a, not not recorded");
+  const order = compareMetrics(withFields, withFields).sections.roles.map((r) => r.label).filter((l) => l.startsWith("planner ")).join(",");
+  eq(order, "planner model,planner runner,planner family,planner requests,planner input,planner cache read,planner cache write,planner output,planner activeSeconds,planner outputPerActiveSecond,planner stage seconds,planner tool wait,planner longest tool wait,planner other,planner tool calls,planner toolErrors,planner API errors,planner cost", "the comparison puts the four rows after outputPerActiveSecond");
+}
+
+{
+  const json = (x) => JSON.stringify(x);
+  const f = buildMetrics({ counters: { verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 5, mutantsSurvived: 2 } }).friction;
+  eq(json([f.mutantsRun, f.mutantsSurvived]), "[5,2]", "friction carries mutantsRun and mutantsSurvived");
+  eq(json([buildMetrics({}).friction.mutantsRun, buildMetrics({}).friction.mutantsSurvived]), "[null,null]", "...null without the counters file");
+  const fresh = buildMetrics({ counters: { mutantsRun: 5, mutantsSurvived: 2 } });
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.mutantsRun;
+  delete old.friction.mutantsSurvived;
+  const rows = compareMetrics(fresh, old).sections.friction.filter((r) => r.label.startsWith("mutants"));
+  eq(json(rows.map((r) => [r.label, r.a, r.b, r.diff])), json([["mutantsRun", 5, "not recorded", null], ["mutantsSurvived", 2, "not recorded", null]]), "a 0.9.0 file shows not recorded for both");
+  eq(compareMetrics(fresh, fresh).sections.friction.map((r) => r.label).filter((l) => /^(verifyFailures|mutants)/.test(l)).join(","), "verifyFailures,mutantsRun,mutantsSurvived", "the rows follow verifyFailures");
+}
+
+{
+  const tl = [
+    { event: "start", stage: "plan", round: 0, at: "2026-11-27T10:00:00.000Z" },
+    { event: "end", stage: "plan", round: 0, at: "2026-11-27T10:01:00.000Z" },
+    { event: "activate", stage: "implement", round: 0, runner: "spark", served: "s", reported: "s", ms: 10000, ok: true, shape: { ok: true, toolUse: true, delivered: true, ms: 4000, checkedAgainst: "Claude Code 2.1.332" }, at: "2026-11-27T10:01:14.000Z" },
+    { event: "activate", stage: "implement", round: 0, runner: "spark", served: "s", reported: "s", ms: 2000, ok: true, at: "2026-11-27T10:02:00.000Z" },
+  ];
+  const w = buildMetrics({ state: { timeline: tl }, now: "2026-11-27T10:03:00.000Z" }).wall;
+  eq(JSON.stringify(w.activateSeconds), '{"spark":16}', "wall.activateSeconds adds a record's shape.ms");
+}
+
+{
+  const f = buildMetrics({ counters: { repeatRefusals: 3 } }).friction;
+  eq(f.repeatRefusals + "|" + buildMetrics({}).friction.repeatRefusals, "3|null", "friction carries repeatRefusals");
+  const fresh = buildMetrics({ counters: { repeatRefusals: 3 } });
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.repeatRefusals;
+  const row = compareMetrics(fresh, old).sections.friction.at(-1);
+  eq(JSON.stringify([row.label, row.a, row.b, row.diff]), '["repeatRefusals",3,"not recorded",null]', "a 0.9.0 file shows not recorded for repeatRefusals, after activateFailures");
+}
+
+{
+  const fresh = buildMetrics({ counters: { stageReoffers: 2, repeatRefusals: 1 } });
+  eq(fresh.friction.stageReoffers + "|" + buildMetrics({}).friction.stageReoffers, "2|null", "friction carries stageReoffers");
+  const old = JSON.parse(JSON.stringify(fresh));
+  delete old.friction.stageReoffers;
+  const rows = compareMetrics(fresh, old).sections.friction.filter((r) => /^(activateFailures|stageReoffers|repeatRefusals)$/.test(r.label));
+  eq(JSON.stringify(rows.map((r) => [r.label, r.a, r.b])), '[["activateFailures",null,null],["stageReoffers",2,"not recorded"],["repeatRefusals",1,1]]', "the comparison's stageReoffers row follows activateFailures and precedes repeatRefusals");
+}
+
+{
+  // a chain whose implementer stopped twice (same session and first request, the second holding more) and whose reviewer stopped once
+  const mm = (requests, input, output) => ({ requests, input, output, cacheRead: 0, cacheWrite: 0 });
+  const record = (role, first, models, extra = {}) => ({ v: 1, harness: "claude-code", session: "s-1", agent: `kukulu-${role}`, role, stage: "implement", round: 0, models, first, last: "2026-01-01T00:09:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: null, ...extra });
+  const entryOf = (r) => ({ kind: "usage", role: r.agent ?? "session", session: r.session, data: { ...r, source: undefined } });
+  const records = [
+    record("implementer", "2026-01-01T00:00:00.000Z", { "m-a": mm(2, 10, 5) }),
+    record("implementer", "2026-01-01T00:00:00.000Z", { "m-a": mm(5, 30, 12) }),
+    record("reviewer", "2026-01-01T00:05:00.000Z", { "m-b": mm(1, 4, 2) }),
+  ];
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" }, reviewer: { model: "y", runner: "spark", locality: "local", family: "y" } };
+  const build2 = (source, recs) => buildMetrics({ routing: route, usage: { source, chainHead: null, records: recs } });
+  const fromChain = build2("chain", records);
+  eq(JSON.stringify([fromChain.roles.implementer.requests, fromChain.roles.implementer.input, fromChain.usage.superseded, fromChain.usage.records]), "[5,30,1,2]", "from the chain, an implementer that stopped twice gives the second record's sums and usage.superseded 1");
+  const fromFile = build2("usage.jsonl", records);
+  eq(JSON.stringify([fromFile.roles.implementer, fromFile.usage]), JSON.stringify([fromChain.roles.implementer, { ...fromChain.usage, source: "usage.jsonl" }]), "from usage.jsonl the same two records give the same result");
+  const distinct = build2("chain", [records[0], { ...records[1], first: "2026-01-01T00:07:00.000Z" }]);
+  eq(JSON.stringify([distinct.roles.implementer.requests, distinct.usage.superseded]), "[7,0]", "records with a different first are both counted and supersede nothing");
+  const ctl = (n) => record("implementer", "2026-01-01T00:00:00.000Z", { x: mm(n, 1, 1) }, { agent: null, role: "controller", session: "c-1" });
+  const withCtl = build2("chain", [ctl(1), ctl(2), records[2]]);
+  eq(withCtl.usage.superseded + "|" + withCtl.roles.controller.requests, "0|2", "the controller's earlier records are not counted in superseded");
+  const chainEntries = records.map(entryOf);
+  const rolesFromLog = rolesUsage(chainEntries, "last-stop");
+  eq(["implementer", "reviewer"].every((r) => fromChain.roles[r].requests === rolesFromLog[r].usage.requests && fromChain.roles[r].input === rolesFromLog[r].usage.input && fromChain.roles[r].output === rolesFromLog[r].usage.output), true, "each role's token sums equal rolesUsage(entries, last-stop)");
+  eq(buildMetrics({ routing: route }).usage, null, "no usage input gives usage null");
+}
+
+{
+  const mm = (requests, input, output, cacheRead = 0, cacheWrite = 0) => ({ requests, input, output, cacheRead, cacheWrite });
+  const recordWith = (models, extra = {}) => ({ v: 1, harness: "claude-code", session: "s-1", agent: "kukulu-implementer", role: "implementer", stage: "implement", round: 0, models, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:09:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 1, cost: null, ...extra });
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" } };
+  const build3 = (records) => buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records } });
+  const mixed = build3([recordWith({ "m-real": mm(3, 100, 20), "m-refused": mm(1, 0, 0) })]);
+  eq(mixed.roles.implementer.requests + "|" + JSON.stringify(mixed.roles.implementer.reported), '3|["m-real"]', "one real and one zero-token entry count the real one's requests and one reported model");
+  const only = build3([recordWith({ "m-refused": mm(1, 0, 0) })]);
+  eq(only.roles.implementer.requests + "|" + JSON.stringify(only.roles.implementer.reported) + "|" + only.totals.missing.includes("implementer"), "0|[]|false", "a record whose only entry is zero-token gives requests 0 and reported [], and the role still has a usage");
+  eq(only.roles.implementer.apiErrors + "|" + mixed.roles.implementer.apiErrors, "1|1", "apiErrors is unchanged by the rule");
+  eq(mixed.totals.requests + "|" + only.totals.requests, "3|0", "totals.requests follows the roles");
+}
+
+{
+  const mm = (requests, input, output) => ({ requests, input, output, cacheRead: 0, cacheWrite: 0 });
+  const good = (role, extra = {}) => ({ v: 1, harness: "claude-code", session: `s-${role}`, agent: role === "controller" ? null : `kukulu-${role}`, role, stage: "implement", round: 0, models: { x: mm(1, 1, 1) }, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: null, ...extra });
+  const asErr = { v: 1, harness: "claude-code", session: "s-e", agent: "kukulu-planner", role: "planner", error: "ENOENT" };
+  const bad = good("reviewer", { round: -1 });
+  const fromBuild = buildMetrics({ usage: { source: "usage.jsonl", chainHead: null, unparsed: 1, records: [good("implementer"), asErr, bad] } });
+  eq(JSON.stringify(fromBuild.usage.unread), '{"unparsed":1,"error":1,"invalid":1,"unattributed":null}', "usage.jsonl with one unparsed line, one error record and one invalid record counts each, and unattributed is null");
+  const chain = (data, role) => ({ kind: "usage", role, session: "s-x", data });
+  const entries = [chain(good("implementer"), "kukulu-implementer"), chain({ error: "boom" }, "kukulu-planner"), chain({ ...good("reviewer"), round: -1 }, "kukulu-reviewer"), chain(good("implementer"), "kukulu-someone-else")];
+  const fromChain = buildMetrics({ usage: { source: "chain", ...usageFromChain(entries) } });
+  eq(JSON.stringify(fromChain.usage.unread), '{"unparsed":null,"error":1,"invalid":1,"unattributed":1}', "a chain with an error entry, an invalid one and one of another agent counts each, and unparsed is null");
+  eq(JSON.stringify(buildMetrics({ usage: { source: "chain", records: [] } }).usage.unread), '{"unparsed":null,"error":0,"invalid":0,"unattributed":null}', "an input without the counts gives null for them");
+
+  // through the server: a corrupt usage.jsonl line is counted, not dropped silently
+  const repo = plannedRepo({ config: { verify: ["true"] } });
+  writeFile(repo, ".kukulu/metrics/usage.jsonl", [JSON.stringify(good("implementer")), "{not json", "also not json"].join("\n") + "\n");
+  await withServer(repo, async ({ call }) => {
+    const m = await call("kukulu_metrics");
+    eq(JSON.stringify(m.usage.unread), '{"unparsed":2,"error":0,"invalid":0,"unattributed":null}', "kukulu_metrics counts the lines of usage.jsonl that did not parse");
+  });
+
+  // the comparison: a floor line for unread entries, nothing for none, not recorded for an older file
+  const SCRIPT = path.join(ROOT, "scripts", "compare-flights.mjs");
+  const FIXDIR = path.join(ROOT, "test", "fixtures", "metrics");
+  const base = JSON.parse(fs.readFileSync(path.join(FIXDIR, "a.METRICS.json"), "utf8"));
+  const withUnread = (unread) => writeFile(mkDir("kukulu-cmp-"), "METRICS.json", JSON.stringify({ ...base, usage: { ...(base.usage ?? { source: "chain", records: 0, chainHead: null }), unread } }));
+  const floor = withUnread({ unparsed: 2, error: 1, invalid: 0, unattributed: null });
+  const clean = withUnread({ unparsed: 0, error: 0, invalid: 0, unattributed: 0 });
+  const old = path.join(FIXDIR, "b.METRICS.json");
+  const out = spawnSync(process.execPath, [SCRIPT, floor, clean], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(out.includes("A: 3 usage entries could not be read; its token and cost totals are a floor\n"), "the floor line is printed for a flight with unread entries");
+  ok(!/^B: .*(could not be read|not recorded)/m.test(out), "no line for a flight with none");
+  const unattr = withUnread({ unparsed: null, error: 0, invalid: 0, unattributed: 2 });
+  const unattrOut = spawnSync(process.execPath, [SCRIPT, unattr, clean], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(!/could not be read/.test(unattrOut), "a flight whose only unread entries are unattributed prints no floor line");
+  const mixedUnread = withUnread({ unparsed: null, error: 1, invalid: 0, unattributed: 2 });
+  ok(spawnSync(process.execPath, [SCRIPT, mixedUnread, clean], { encoding: "utf8", cwd: ROOT }).stdout.includes("A: 1 usage entries could not be read;"), "the floor line counts unparsed, error and invalid, not unattributed");
+  const one = withUnread({ unparsed: 0, error: 0, invalid: 1, unattributed: null });
+  ok(spawnSync(process.execPath, [SCRIPT, one, clean], { encoding: "utf8", cwd: ROOT }).stdout.includes("A: 1 usage entries could not be read;"), "a flight with exactly one unread entry prints the floor line");
+  const mixed = spawnSync(process.execPath, [SCRIPT, clean, old], { encoding: "utf8", cwd: ROOT }).stdout;
+  ok(mixed.includes("B: usage entries that could not be read: not recorded\n") && !/^A: .*could not be read/m.test(mixed), "a 0.9.0 file prints usage entries that could not be read: not recorded");
+}
+
+{
+  const SCRIPT = path.join(ROOT, "scripts", "compare-flights.mjs");
+  const FIXDIR = path.join(ROOT, "test", "fixtures", "metrics");
+  const base = JSON.parse(fs.readFileSync(path.join(FIXDIR, "a.METRICS.json"), "utf8"));
+  const file = (patch) => writeFile(mkDir("kukulu-cmp-"), "METRICS.json", JSON.stringify({ ...base, ...patch }));
+  const compare = (x, y) => spawnSync(process.execPath, [SCRIPT, x, y], { encoding: "utf8", cwd: ROOT }).stdout;
+  const roles = (reviewer, implementer) => ({ roles: { ...base.roles, reviewer: { ...base.roles.reviewer, model: reviewer }, implementer: { ...base.roles.implementer, model: implementer } } });
+  eq(JSON.stringify(buildMetrics({}).rates), '{"asOf":"2026-11-03"}', "METRICS.json carries rates.asOf");
+  const dated = compare(file({ rates: { asOf: "2026-11-03" } }), file({ rates: { asOf: "2026-11-03" } }));
+  ok(dated.includes("cost: an estimate at API list prices from logged token usage (A: rates of 2026-11-03, B: rates of 2026-11-03)\n") && !dated.includes("different rate tables"), "the cost line names both rate dates");
+  const half = compare(file({ rates: { asOf: "2026-11-03" } }), file({}));
+  ok(half.includes("(A: rates of 2026-11-03, B: not recorded)\n") && !half.includes("different rate tables"), "...says not recorded for a file without rates");
+  const differ = compare(file({ rates: { asOf: "2026-11-03" } }), file({ rates: { asOf: "2027-01-15" } }));
+  ok(differ.includes("(A: rates of 2026-11-03, B: rates of 2027-01-15); the two flights were priced with different rate tables\n"), "...and says the tables differ when the dates differ");
+  const same = compare(file(roles("m-one", "m-one")), file(roles("m-two", "m-three")));
+  ok(same.includes("A: the reviewer ran on the same model as the implementer (m-one)\n") && !/^B: the reviewer ran/m.test(same), "the same-model line is printed for a flight whose reviewer is its implementer's model, and absent when they differ");
+  const unknown = compare(file({ roles: null }), file({ roles: { ...base.roles, reviewer: { ...base.roles.reviewer, model: null }, implementer: { ...base.roles.implementer, model: null } } }));
+  ok(!/the reviewer ran on the same model/.test(unknown), "...and absent when either is null");
+}
+
+{
+  const mm = (requests, input, output, cacheRead = 0, cacheWrite = 0) => ({ requests, input, output, cacheRead, cacheWrite });
+  const rec = (role, models) => ({ v: 1, harness: "claude-code", session: `s-${role}`, agent: role === "controller" ? null : `kukulu-${role}`, role, stage: "implement", round: 0, models, first: "2026-01-01T00:00:00.000Z", last: "2026-01-01T00:01:00.000Z", activeMs: 1000, toolMs: null, longestToolMs: null, toolCalls: 2, toolErrors: 0, apiErrors: 1, cost: null });
+  const route = { implementer: { model: "x", runner: "spark", locality: "local", family: "x" }, reviewer: { model: "y", runner: "spark", locality: "local", family: "y" } };
+  const built = buildMetrics({ routing: route, usage: { source: "chain", chainHead: null, records: [rec("implementer", { x: mm(1, 10, 5, 100, 20) }), rec("reviewer", { y: mm(1, 4, 2, 50, 10) })] } });
+  eq(built.totals.cacheRead + "|" + built.totals.cacheWrite, "150|30", "totals carries cacheRead and cacheWrite summed over the recorded roles");
+  eq(buildMetrics({}).totals.cacheRead + "|" + buildMetrics({}).totals.cacheWrite, "null|null", "...null when no role has a record");
+  const labels = compareMetrics(built, built).sections.roles.map((r) => r.label);
+  const at = (l) => labels.indexOf(l);
+  ok(at("implementer input") + 1 === at("implementer cache read") && at("implementer cache read") + 1 === at("implementer cache write") && at("implementer cache write") + 1 === at("implementer output"), "the Roles section prints cache read and cache write after input");
+  ok(at("implementer tool calls") + 1 === at("implementer toolErrors") && at("implementer toolErrors") + 1 === at("implementer API errors") && at("implementer API errors") + 1 === at("implementer cost"), "...and tool calls and API errors beside toolErrors");
+  const totalsRows = compareMetrics(built, built).sections.roles.filter((r) => r.label.startsWith("totals "));
+  eq(totalsRows.map((r) => r.label).join(","), "totals requests,totals input,totals cache read,totals cache write,totals output,totals cost", "the totals rows print both cache totals");
+  const partial = compareMetrics(built, built).sections.roles.find((r) => r.label === "totals cache read");
+  eq(JSON.stringify(partial.a), '{"value":150,"partial":["planner","summarizer","controller"]}', "...partial when a role is missing");
+  const old = JSON.parse(JSON.stringify(built));
+  delete old.totals.cacheRead;
+  delete old.totals.cacheWrite;
+  const cells = compareMetrics(built, old).sections.roles.filter((r) => /^totals cache/.test(r.label)).map((r) => r.b);
+  eq(JSON.stringify(cells), '["not recorded","not recorded"]', "a 0.9.0 file's two cache totals cells read not recorded");
 }
 
 finish();

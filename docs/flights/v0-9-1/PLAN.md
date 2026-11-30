@@ -1446,3 +1446,35 @@ Derived from docs/SPEC.md v0.9.1 on 2026-11-27. SPEC.md wins over this file.
 - §8 Phase 0 puts the bundle fixture first "then the changelog heading", while §6 E says "the first task creates `## [Unreleased]`". Resolution: P0-01 is the fixture alone (so principle 1's one-commit rule is plain) and P0-02 the heading.
 - D-06 names `docs/spikes/<ID>.md`, and `docs/spikes/` already holds nine files named by earlier flights' task ids. Resolution: the two spike tasks are P0-06 and P5-07, which collide with none. A later flight will need a naming rule (a flight prefix).
 - §5.6 lists `GENESIS_WAIT_MS` and `SHAPE_MAX_TOKENS` as one-line ⚠️ ASSUMPTION values but §5.5 gives them no constraint. Two plan-level rules were added so the "one line" is checked mechanically.
+
+## Review fixes (round 1)
+
+### R1-01: The comparison's floor line counts unparsed, error and invalid only
+
+**Goal:** compare-flights prints the floor line, with its count, from usage.unread's unparsed + error + invalid (SPEC C-03), never from unattributed, and the 'above 0' boundary is tested.
+**Files touched:** mcp/metrics.mjs, scripts/compare-flights.mjs, test/metrics.mjs, test/fixtures/metrics/compare.expected.json, test/fixtures/metrics/compare.expected.txt, docs/metrics.md, CHANGELOG.md
+**Design constraints:** SPEC C-03 ("for each flight whose unparsed, error and invalid sum is above 0"), principle 7. In compareMetrics, unreadSum sums only unparsed, error and invalid (a null counts as 0) and keeps 'not recorded' for a file with no usage.unread; usage.unread itself in METRICS.json is unchanged. metrics-module-pure, metrics-harness-neutral, cost-is-an-estimate and compare-flights-imports hold. Recheck the compare fixtures by the rule (CLAUDE.md 'Comparison fixtures'), never by pasting the script's output. Add a CHANGELOG [0.9.1] Fixed line only if the release notes describe the floor line's count.
+**Acceptance tests:** test/metrics.mjs: 'a flight whose only unread entries are unattributed prints no floor line' (usage.unread { unparsed: null, error: 0, invalid: 0, unattributed: 2 }); 'the floor line counts unparsed, error and invalid, not unattributed' (unattributed 2 plus error 1 prints '1 usage entries could not be read'); 'a flight with exactly one unread entry prints the floor line' (kills the surviving mutant h.unread > 0 -> h.unread > 1 in scripts/compare-flights.mjs).
+**Out of scope:** usage.unread's keys and how buildMetrics counts them; any other comparison row.
+**Verification:** kukulu_verify with the files; node test/metrics.mjs; kukulu_mutate scripts/compare-flights.mjs 'h.unread > 0' -> 'h.unread > 1' is killed.
+**Depends on:** none
+
+### R1-02: rolesUsage's last-stop key is tested in both copies
+
+**Goal:** A test proves that under "last-stop" a record supersedes an earlier one only when session, agent spelling and data.first all match, in mcp/cleanroom.mjs and scripts/verify-attestation.mjs alike (SPEC C-01, principle 21).
+**Files touched:** test/attest.mjs
+**Design constraints:** SPEC C-01, principle 21 (the two copies change together, and test/attest.mjs feeds both the same inputs). Surviving mutants to kill: in mcp/cleanroom.mjs, dropping the first comparison, the session comparison and the role (agent spelling) comparison in rolesUsage's last-stop filter; in scripts/verify-attestation.mjs, dropping the first comparison. Build the fixture chain in the test (or under test/fixtures/, ASCII), with sums worked out from the fixture, not copied from the code's output. test/fixtures/bundles/v0-9-0/ is never touched. No source change is expected; if one is needed, change both copies identically.
+**Acceptance tests:** test/attest.mjs: 'last-stop counts both stops of one agent whose first differs'; '...both stops of two sessions with the same agent and first'; '...both stops of kukulu-implementer and kukulu:implementer in one session with the same first'; 'a later stop with the same session, agent and first supersedes the earlier one'; 'both copies of rolesUsage agree on that chain under sum and last-stop'.
+**Out of scope:** countedRecords in mcp/metrics.mjs (already covered by test/metrics.mjs); the manifest's usageRule; the 0.9.0 bundle fixture.
+**Verification:** kukulu_verify; node test/attest.mjs; each of the four mutants named above is killed by kukulu_mutate with targeted suite / filter attest.
+**Depends on:** none
+
+### R1-03: survivorsReviewed false and the hold's twenty-entry cut are tested
+
+**Goal:** Tests cover two mechanics of mcp/server.mjs that surviving mutants showed untested: an explicit survivorsReviewed: false is refused like an absent one (SPEC R-05), and the hold lists at most twenty seqs with 'and <k> more' exactly when there are more than twenty (SPEC U-08).
+**Files touched:** test/review.mjs, test/cleanroom.mjs
+**Design constraints:** SPEC R-05 (refused when survivorsReviewed 'is not true') and U-08 ('More than twenty entries are listed as the first twenty and and <k> more'). Surviving mutants to kill in mcp/server.mjs: 'survivorsReviewed !== true' -> 'survivorsReviewed === undefined' in reviewSubmit; 'open.length > 20' -> 'open.length > 21' in nextDecision's hold. Tests only; no change to mcp/server.mjs is expected. Clean-room tests follow CLAUDE.md's protocol (per-repo temp key, no developer home).
+**Acceptance tests:** test/review.mjs: 'survivorsReviewed: false with survivors and no mutation task is refused with the text' (and nothing written). test/cleanroom.mjs: 'twenty denials list twenty seqs and no more'; 'twenty-one denials list twenty seqs and 1 more'.
+**Out of scope:** the refusal and hold texts; any other reviewSubmit or nextDecision behavior.
+**Verification:** kukulu_verify; node test/review.mjs; node test/cleanroom.mjs; both mutants named above are killed by kukulu_mutate with targeted suite (filter review, then cleanroom).
+**Depends on:** none

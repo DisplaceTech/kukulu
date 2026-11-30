@@ -4,6 +4,67 @@ All notable changes to this plugin. Format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); versions follow
 [semantic versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] — 2026-11-28
+
+### Added
+
+- `node mcp/server.mjs --genesis` writes a flight's genesis entry without a session (S-01).
+- `node scripts/sandbox.mjs stop --remove-home` also removes the project's home volume (S-04).
+- `KUKULU_PLUGIN_ROOT` in the environment of every command the server runs for a project (S-05).
+- A usage record carries `toolMs` and `longestToolMs`, the time spent waiting on tool calls and the longest single wait (R-03).
+- `toolSeconds`, `longestToolSeconds`, `stageSeconds` and `otherSeconds` per role in `METRICS.json`, and their rows in the comparison (R-03).
+- `mutantsRun` and `mutantsSurvived` in the counters, `kukulu_status.counters`, `METRICS.json` and the comparison (R-05).
+- `runner-probe.mjs --shape` sends one request shaped like the harness's own and reports whether the runner accepted it, called the tool and returned the code (A-01).
+- `activate: "shape"` is accepted on a runner and validated like `"warm"`; it warms the model as `"warm"` does (A-02).
+- With `activate: "shape"`, `kukulu_next` checks once per runner and served id that the runner accepts the harness's request shape (A-03).
+- A runner that rejects the harness's request shape, or drops a system message that follows a user message, halts the flight before the stage (A-03).
+- `session` in `kukulu_config_show` and `kukulu_agents_sync`: the base URL's host, the model aliases and notes on what the session leaves unmapped (A-05).
+- `runners.<name>.effort`: an effort level for the generated agent files of the roles on a non-Anthropic runner (A-06).
+- `permissions` (a permission mode and an allow list) in the global file and its profiles, validated and resolved, and refused in `docs/kukulu.json` (U-01).
+- `kukulu_agents_sync` writes the plugin-root read rule, the configured allow rules and `defaultMode` into `.claude/settings.local.json`, and removes only what it wrote (U-01).
+- The headless ceiling is lifted in the sandbox and in `.claude/settings.local.json`, and `session.headlessCeiling` reports it (U-02).
+- The fifth identical `kukulu_agents_sync` or `kukulu_config_show` call in a row is refused and halts the flight (U-03).
+- A stage offered three times in one round with nothing done halts the flight (U-04).
+- `usage.unread` counts the usage entries that could not be read, by reason, and the comparison says when totals are a floor (C-03).
+- The comparison says when a flight's reviewer ran on its implementer's model (C-07).
+- Cache-read, cache-write, tool-call and API-error rows in the comparison, and `totals.cacheRead` and `totals.cacheWrite` (C-05).
+- `kukulu_plan_commit({ dryRun: true })` checks a plan and its constraints, fixtures and scan included, without committing anything (C-08).
+
+### Changed
+
+- `kukulu_mutate` returns `constraints: { ok, total, failing }` in place of every rule's result (C-09).
+- A cost is called an estimate and carries the date of its rate table, in `METRICS.json` (`rates.asOf`) and in the comparison (C-04).
+- The logger's active-time scan is linear in the transcript, and it excludes `.kukulu/metrics/` itself (R-06).
+- `kukulu_review_submit` refuses a submission that hides surviving mutants, and accepts `survivorsReviewed` (R-05).
+- A clean-room flight whose genesis was written by 0.9.0 fails gate check 3 on 0.9.1, because `scripts/cleanroom-log.mjs` and `mcp/cleanroom.mjs` change; finish or archive it before updating. General-mode flights are not affected.
+- A bundle's per-role usage counts a repeated stop once and its manifest says `usageRule: "last-stop"`; the verifier applies the rule the manifest names (C-01).
+- The container's entrypoint starts the harness only after the launcher's `ready` file appears (S-01).
+- `node scripts/sandbox.mjs run` stops the container and returns 1 with `sandbox run: no flight to start: <why>` when there is no spec, the flight is archived or halted with no genesis, or the mode broke (S-01).
+- Every stage prompt names its skill file by absolute path and says it is a file to read, not a command (U-05).
+- The implementer's commit message goes to `.kukulu-scratch/commit-<ID>.txt`, excluded per clone (U-06).
+- `kukulu_plan_commit` refuses a plan with no constraint rules and no stated reason (U-07).
+- `policies.holdUnclassified` holds a clean-room flight before its summary until every denied call has a verdict (U-08).
+- A generated agent file names the served id for a role on a configured runner, so the probe and the stage ask for one id; run `kukulu_agents_sync` after updating (A-04).
+- A test pins that a profile's `push` and `pr` policies reach `state.policies` and are obeyed by `kukulu_run_finish` (C-12).
+- The documentation covers what the three flights found: local-runners.md (layouts, variables, the two template faults, permission mode, headless flights, effort, what has been tried), sandbox.md (signing in, the home volume, recording a verdict), metrics.md, cleanroom.md, operations.md (the installed version, reviewing an archived flight), the README upgrade section and a link check in docs/spikes/P5-07.md (D-01 to D-07).
+
+### Fixed
+
+- `kukulu_pr_finalize` reads `## 0.1.0` and `## v0.1.0` changelog headings, and says how to answer when a changelog has no entry it can read (C-11).
+- A merged or closed pull request on the branch is no longer taken for the flight's own: `kukulu_run_finish` opens a new draft and `kukulu_pr_finalize` refuses (C-10).
+- A committed `METRICS.json`'s `tree.commits` counts the commit that carries it; `kukulu_status` reports `commits` (C-06).
+- A request the runner refused, recorded with no tokens, is no longer counted as a request (C-02).
+- A clean-room flight's metrics no longer count a re-blocked agent's requests twice; `usage.superseded` says how many records a later stop replaced (C-01).
+- A sandboxed flight started with `node scripts/sandbox.mjs run` has its genesis as entry 1 and passes its first gate (S-01).
+- Under `container+proxy` the proxy and the log socket append nothing, and let nothing out, until the genesis exists (S-02).
+- The sandbox passes credentials to the engine by name, so no value is on its command line (S-03).
+- A usage record's `round` is its stage's round; a review that requested changes no longer carries the next round's number (R-04).
+- In general mode the summarizer's usage and the controller's last stops are recorded after the flight is archived (R-01).
+- The `kukulu_next` call that follows the summarizer closes the archived flight's summarize span and rewrites its `METRICS.json`, so the committed file includes the summarizer; an archive already on the base branch is never rewritten (R-02).
+- `node scripts/sandbox.mjs stop --remove-home` returns 1 and names the volume when the engine did not remove it; a volume that does not exist is still not an error (S-04).
+- `kukulu_run_resume` lifts a plan-stage halt in a repository with no `docs/kukulu.json` yet, whatever its branches are called (U-04).
+- A 0.9.0 attestation bundle is kept as a test fixture and verifies unchanged on 0.9.1.
+
 ## [0.9.0] — 2026-11-14
 
 ### Added

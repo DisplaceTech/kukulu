@@ -273,6 +273,7 @@ like(read("skills/pull-feedback/SKILL.md"), /how many items came from each/, "..
   like(rb, /failedCommands/, "...by reading failedCommands");
   like(rb, /inconclusive/, "...and treating an inconclusive result as a survivor");
   like(rb, /lastReviewCommit/, "review-build scopes later rounds to the diff since lastReviewCommit (project-c F-16)");
+  like(rb, /survivorsReviewed/, "the review-build skill states the survivor rule");
   like(rb, /at least three/, "...sweeps a surviving file with at least three further mutations");
   like(rb, /one R-task per file/, "...and queues one R-task per file");
   like(rb, /## Notes/, "...putting out-of-diff survivors under ## Notes");
@@ -321,6 +322,7 @@ eq((AGENT_MAP.match(/kukulu:/g) || []).length, agentNames.length, "the stage tab
 
 const goFlight = read("skills/go-flight/SKILL.md");
 like(goFlight, /print `runner <name>: <served> ready in <seconds> s`/, "go-flight prints the activation line");
+like(goFlight, /print each line of its `session\.notes` on its own line, prefixed with `note:` and a space/i, "go-flight prints session.notes");
 like(goFlight, /`\(reports <reported>\)` when `reported` is not null and differs from `served`/, "...and the reported id when it differs");
 like(goFlight, /policies\.signing is 'required' and the signing probe failed/, "go-flight stops on a required-signing probe failure");
 like(goFlight, /`subagent_type`, `description`, `prompt`, and optionally `model`/, "go-flight names description beside subagent_type and prompt");
@@ -624,7 +626,18 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
 {
   const page = read("docs/local-runners.md");
   const headings = page.split("\n").filter((l) => l.startsWith("## "));
-  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## A smoke test before a flight", "docs/local-runners.md has its six sections, in order");
+  eq(headings.join("|"), "## Direct mode|## Resident and swapping layouts|## The controller rule|## Timeouts|## What activation measures|## The alias variables|## A runner with no token|## The context window|## The model name the runner is asked for|## When the runner rejects the harness's requests|## When the runner drops a later system message|## Effort|## Permission mode|## Headless flights|## Other things seen|## What has been tried|## A smoke test before a flight", "docs/local-runners.md has its sections, in order, the two template sections under the titles the halts name");
+  ok(page.includes("## When the runner rejects the harness's requests\n") && page.includes("## When the runner drops a later system message\n"), "local-runners.md has the two template sections under the titles the halts name");
+  ok(page.includes("\n## Permission mode\n") && page.includes("\n## Headless flights\n"), "local-runners.md has the Permission mode and Headless flights sections");
+  const tried = page.slice(page.indexOf("## What has been tried")).split("\n").filter((l) => /^\| /.test(l) && !/^\| (Server|---)/.test(l));
+  ok(tried.length === 4 && tried.every((l) => l.includes("2026-11-2")), "...and the What has been tried table with a date in every row");
+  ok(!tried.some((l) => /ollama/i.test(l)), "it has no Ollama row");
+  const runnerTable = read("docs/routing.md");
+  ok(/\| `\.activate` \|[^\n]*"shape"/.test(runnerTable) && /\| `\.effort` \|/.test(runnerTable), "routing.md's runner table names shape and effort");
+  ok(page.includes('activate: "shape"') && page.includes("--shape") && page.includes("session.notes"), "...names activate shape, --shape and session.notes");
+  const hosts = new Set(["code.claude.com", "github.com", "forums.developer.nvidia.com", "docs.ollama.com"]);
+  const foreign = [...page.matchAll(/https?:\/\/([^/\s)`'"<>]+)/g)].map((m) => m[1]).filter((h) => !hosts.has(h) && !/\.(example|invalid)$|^(127\.0\.0\.1|localhost)/.test(h) && !/^spark\.example/.test(h));
+  eq(foreign.join(","), "", "...and every external link in it is one of the hosts the page already cites or SPEC D-01 names");
   // each paragraph or list item that names a Claude Code variable holds a link to Claude Code's own docs
   const blocks = page.split(/\n\s*\n/).flatMap((b) => (b.trimStart().startsWith("- ") ? b.split(/\n(?=- )/) : [b]));
   const named = blocks.filter((b) => /`(?:ANTHROPIC_\w+|API_TIMEOUT_MS|MCP_TOOL_TIMEOUT|CLAUDE_CODE_\w+)`/.test(b));
@@ -632,6 +645,43 @@ const kukuluConfigTemplate = json("templates/kukulu.config.example.json");
   ok(page.includes("templates/runners/llama-swap.example.yaml") && page.includes("KUKULU_PROFILE=spark") && page.includes("`spark` profile"), "...points at the llama-swap template and the spark profile");
   like(read("docs/routing.md"), /\(\.\/local-runners\.md\)/, "...is linked from docs/routing.md");
   ok(/24 hours/.test(page) && !/\b\d{7,}\b/.test(page) && !/\bpatented\b/i.test(page), "...and says 24 hours, with no millisecond figure for the MCP limit, and never 'patented'");
+}
+{
+  const sandbox = read("docs/sandbox.md");
+  ok(/`ready`/.test(sandbox) && /writes the flight's genesis entry/.test(sandbox) && /`-- --exec` writes the genesis first too|--exec/.test(sandbox), "sandbox.md names the ready file and the genesis order");
+  ok(["NET_FAIL", "KUKULU_WRITE_FAIL", "PROJECT_OK", "RUNTIME_WRITE_FAIL", "SOCKET_OK"].every((m) => sandbox.includes(`\`${m}\``)) && sandbox.includes("five markers"), "...lists five integration markers (the refused write to /run/kukulu and the log socket connection by name)");
+  ok(!/today it describes the sockets|only describes the sockets/.test(sandbox) && !/\bpatented\b/i.test(sandbox), "...and no longer says it only describes the sockets");
+}
+{
+  const metrics = read("docs/metrics.md");
+  const fields = ["usage.superseded", "usage.unread", "rates", "totals.cacheRead", "totals.cacheWrite", "toolSeconds", "longestToolSeconds", "stageSeconds", "otherSeconds", "mutantsRun", "mutantsSurvived", "stageReoffers", "repeatRefusals"];
+  const missing = fields.filter((f) => !new RegExp("^\\|[^\\n]*`[^`\\n]*" + f.replace(/\./g, "\\.") + "[^`\\n]*`", "m").test(metrics));
+  eq(missing.join(","), "", "metrics.md names every new METRICS.json field in its table");
+  ok(!/\b(bill|bills|billed|spent|paid)\b/i.test(metrics) && !/\bpatented\b/i.test(metrics), "...without the words the cost constraint forbids");
+  const cleanroom = read("docs/cleanroom.md");
+  ok(/reading `!\(` as a pattern word and then as a subshell decides how the line is parsed, not the verdict/.test(cleanroom) && /every heredoc body line is checked for a write to a protected path in every case/.test(cleanroom), "cleanroom.md states the R6-03 ruling");
+  ok(cleanroom.includes("policies.holdUnclassified"), "cleanroom.md names policies.holdUnclassified");
+}
+{
+  const ops = read("docs/operations.md");
+  ok(ops.includes("claude plugin update <plugin>@<marketplace>") && ops.includes("https://code.claude.com/docs/en/discover-plugins"), "operations.md gives the plugin update command");
+  const archived = ops.slice(ops.indexOf("## Reviewing an archived flight"));
+  ok(ops.includes("## Reviewing an archived flight") && /REVIEW-independent\.md/.test(archived) && /Do not call kukulu_review_submit/.test(archived), "...has a section on reviewing an archived flight that names REVIEW-independent.md and says not to call kukulu_review_submit");
+  const leaves = ops.slice(ops.indexOf("## What the flight leaves behind"));
+  ok(leaves.includes("`.kukulu-scratch/`") && leaves.includes("`.claude/kukulu-permissions.json`"), "...lists .kukulu-scratch/ and .claude/kukulu-permissions.json among what a flight leaves behind");
+  const readme = read("README.md");
+  const mode = /in a session in `acceptEdits`, `auto` or `bypassPermissions` the session's mode applies and the agent file's is ignored/;
+  ok(mode.test(ops) && mode.test(readme), "both files say a session's mode overrides an agent file's permissionMode");
+  ok(/^## Upgrading to 0\.9\.1$/m.test(readme) && readme.indexOf("## Upgrading to 0.9.1") > readme.indexOf("## Upgrading to 0.9.0"), "README has a 0.9.1 upgrade section, after the 0.9.0 one");
+  ok(/The server exposes twenty-seven tools\./.test(readme), "README still says twenty-seven tools");
+}
+{
+  const entry = read("CHANGELOG.md").split(/^## \[/m)[1];
+  ok(/^0\.9\.1\]/.test(entry) && !/^### Breaking changes/m.test(entry), "the 0.9.1 entry has no Breaking changes heading");
+  ok(/finish or archive it before updating/.test(entry) && /kukulu_agents_sync/.test(entry), "...and tells a clean-room user to finish or archive first, and to run kukulu_agents_sync");
+  ok(read("docs/mcp-tools.md").startsWith("# MCP tool reference\n\nTwenty-seven tools"), "mcp-tools.md still opens with Twenty-seven tools");
+  const cited = [..."S-01 S-02 S-03 S-04 S-05 R-01 R-02 R-03 R-04 R-05 R-06 A-01 A-02 A-03 A-04 A-05 A-06 U-01 U-02 U-03 U-04 U-05 U-06 U-07 U-08 C-01 C-02 C-03 C-04 C-05 C-06 C-07 C-08 C-09 C-10 C-11 C-12 D-01 D-07".split(" ")];
+  eq(cited.filter((id) => !entry.includes(id)).join(","), "", "...and every built requirement has a line citing it");
 }
 {
   const swap = read("templates/runners/llama-swap.example.yaml");
@@ -669,6 +719,30 @@ ok(constraintsTemplate.some((r) => r.from), "some constraints template rule carr
 ok(read("docs/operations.md").includes("templates/constraints.example.json"), "the constraints template is referenced from docs/operations.md");
 ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.json"), "...and from the plan-build skill that would actually use it");
 
+ok(/refuses a plan with no constraint rules unless `## Decisions`[\s\S]*?`No constraints:`/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill states the no-constraints rule");
+
+ok(/no entry heading it can read, call it again with `breaking`/.test(read("skills/summarize/SKILL.md")), "the summarize skill says what to do when the changelog cannot be read");
+ok(/kukulu_plan_commit\(\{ dryRun: true \}\)/.test(read("skills/plan-build/SKILL.md")), "the plan-build skill calls the dry run before the commit");
+ok(/commit count \(`kukulu_status`'s `commits`, taken as it is/.test(read("skills/summarize/SKILL.md")), "the summarize skill takes the commit count from kukulu_status.commits");
+
+{
+  const stageSkills = ["implement", "plan-build", "review-build", "summarize"].map((n) => read(`skills/${n}/SKILL.md`)).join("\n");
+  const toolsLines = ["planner", "implementer", "reviewer", "summarizer"].map((r) => read(`agents/${r}.md`).split("\n").find((l) => l.startsWith("tools:")) ?? "").join("\n");
+  ok(!toolsLines.includes("kukulu_cleanroom_record") && !stageSkills.includes("kukulu_cleanroom_record"), "no agents/*.md tools: line and no stage skill names kukulu_cleanroom_record");
+}
+
+{
+  const impl = read("skills/implement/SKILL.md");
+  ok(impl.includes(".kukulu-scratch/commit-<ID>.txt") && impl.includes("git commit -F .kukulu-scratch/commit-<ID>.txt"), "the implement skill names .kukulu-scratch/commit-<ID>.txt");
+  ok(!impl.includes("/tmp") && !/scratch space/i.test(impl), "...and holds neither /tmp nor scratch space");
+}
+
+// The permissions keys live in the global file, not in cfg(), so the loop below never sees them.
+{
+  const opsDoc = read("docs/operations.md");
+  ok(opsDoc.includes("`permissions.mode`") && opsDoc.includes("`permissions.allow`") && opsDoc.includes("`profiles.<name>.permissions`"), "operations.md documents permissions.mode, permissions.allow and profiles.<name>.permissions");
+}
+
 // ---------------------------------------------------------------- config keys documented
 
 // Every key cfg() actually returns has a row in operations.md's config
@@ -689,6 +763,7 @@ ok(read("skills/plan-build/SKILL.md").includes("templates/constraints.example.js
       ok(opsDoc.includes("`policies.mergeMethod`"), "operations.md documents policies.mergeMethod");
       ok(opsDoc.includes("`policies.syncBase`"), "operations.md documents policies.syncBase");
       ok(opsDoc.includes("`policies.metrics`"), "operations.md documents policies.metrics");
+      ok(opsDoc.includes("`policies.holdUnclassified`"), "operations.md documents policies.holdUnclassified");
       ok(opsDoc.includes("`profiles.<name>.policies`") && opsDoc.split("\n").some((l) => l.includes("global file") && l.includes("`policies`")), "operations.md documents the global and profile policies layers");
       continue;
     }

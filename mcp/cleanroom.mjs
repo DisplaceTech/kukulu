@@ -2666,17 +2666,23 @@ export function deniedPackage(policy, ecosystem, packages) {
 /**
  * Per role, the models the endpoint reported and the token sums of the `usage` entries of that role's agents
  * (SPEC D-02): `{ reported: [sorted model names], usage: { requests, input, output, cacheRead, cacheWrite, cost } }`.
- * `cost` is null when any counted entry's is; an entry that holds an `error` is skipped.
+ * `cost` is null when any counted entry's is; an entry that holds an `error` is skipped. `rule` is "sum" (every stop counts,
+ * as 0.9.0 did) or "last-stop" (a repeated stop of one agent counts once).
  * scripts/verify-attestation.mjs duplicates this on purpose.
  */
-export function rolesUsage(entries) {
+export function rolesUsage(entries, rule = "sum") {
+  if (rule !== "sum" && rule !== "last-stop") throw new Error(`unknown usage rule "${rule}"; use sum or last-stop`);
   const out = {};
   for (const role of ["planner", "implementer", "reviewer", "summarizer"]) {
     const agent = new RegExp(`^kukulu[-:]${role}$`);
     const reported = new Set();
     const usage = { requests: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0 };
-    for (const e of entries) {
-      if (e.kind !== "usage" || !agent.test(e.role ?? "") || !e.data || e.data.error) continue;
+    const mine = entries.filter((e) => e.kind === "usage" && agent.test(e.role ?? "") && e.data && !e.data.error);
+    // "last-stop" drops an entry a later one of the same session, agent spelling and first request supersedes: the same agent stopping again
+    const counted = rule === "last-stop"
+      ? mine.filter((e, i) => !mine.slice(i + 1).some((later) => later.session === e.session && later.role === e.role && (later.data.first ?? null) === (e.data.first ?? null)))
+      : mine;
+    for (const e of counted) {
       for (const [model, m] of Object.entries(e.data.models ?? {})) {
         reported.add(model);
         for (const key of ["requests", "input", "output", "cacheRead", "cacheWrite"]) usage[key] += m[key] ?? 0;

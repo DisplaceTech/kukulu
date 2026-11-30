@@ -13,3 +13,9 @@ is not a conversation row, two sidechain lines (`req_s` and a tool error), an
 API-error line with usage and no `costUSD`, tool uses and tool results (one
 with `is_error`), and timestamps one to seven seconds apart so `activeMs`
 is 17000. It holds no content text and nothing from any session.
+
+`tool-waits.jsonl` is a nine-line transcript for the tool-wait fields: five
+`assistant` lines (`req_a` twice, then `req_b`, `req_c`, `req_d`), four `user`
+lines, and four tool calls. `t1` runs from 2 s to 5 s and `t2` from 3 s to 9 s,
+so they merge into 7,000 ms; `t3` runs from 10 s to 50 s, 40,000 ms; `t4` is
+never answered and is skipped. `toolMs` is 47000 and `longestToolMs` is 40000.

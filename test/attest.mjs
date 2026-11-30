@@ -371,6 +371,78 @@ const logLines = (dir) => fs.readFileSync(path.join(dir, "log.jsonl"), "utf8").s
   eq(run(legacy, "--require-enforcement", "container+proxy").status, 1, "...and a 0.7.2 bundle fails a container+proxy requirement");
 }
 
+// ---------------------------------------------------------------- the 0.9.0 bundle (P0-01)
+
+{
+  const dir = path.join(ROOT, "test", "fixtures", "bundles", "v0-9-0");
+  const recorded = path.join(ROOT, "test", "fixtures", "bundles", "v0-9-0.verify.json");
+  const r = run(dir, "--key", "sha256:3293857f519f74927ad4839e0a4840728e828ee21931dd7acd432619fe9e66bc");
+  eq(r.status, 0, "the 0.9.0 bundle in test/fixtures verifies");
+  eq(JSON.stringify(JSON.parse(run(dir, "--json").stdout)), JSON.stringify(JSON.parse(fs.readFileSync(recorded, "utf8"))), "...and the verifier's JSON equals the recorded one, field for field");
+  const manifest = JSON.parse(fs.readFileSync(path.join(dir, "manifest.json"), "utf8"));
+  eq(manifest.plugin.version + "|" + ("usageRule" in manifest), "0.9.0|false", "...its manifest names plugin 0.9.0 and no usageRule");
+  eq(manifest.roles.implementer.usage.requests, 2 + 5, "...its implementer usage is the sum of both stops");
+  const files = fs.readdirSync(dir, { recursive: true, withFileTypes: true }).filter((d) => d.isFile());
+  ok(files.every((d) => !fs.readFileSync(path.join(d.parentPath ?? d.path, d.name), "utf8").includes("PRIVATE KEY")), "...and it holds no private key");
+}
+
+// ---------------------------------------------------------------- the usage rule (P4-01)
+
+{
+  const ROLES4 = ["planner", "implementer", "reviewer", "summarizer"];
+  const routed = Object.fromEntries(ROLES4.map((role) => [role, { model: "opus", runner: "anthropic", endpoint: "https://api.anthropic.com", locality: "remote", identity: { source: "vendor-asserted" }, family: "claude" }]));
+  const m = (requests, input, output) => ({ requests, input, output, cacheRead: 0, cacheWrite: 0 });
+  const stop = (log, role, first, models, session = "s-1") => CR.appendEntry(log, { kind: "usage", stage: "implement", role, session, tool: null, decision: null, data: { models, first, last: "2026-01-01T00:09:00.000Z", cost: null } });
+  const twice = (log) => {
+    stop(log, "kukulu-implementer", "2026-01-01T00:00:00.000Z", { "m-a": m(2, 10, 5) });
+    stop(log, "kukulu-implementer", "2026-01-01T00:00:00.000Z", { "m-a": m(5, 30, 12) });
+    stop(log, "kukulu-reviewer", "2026-01-01T00:05:00.000Z", { "m-b": m(1, 4, 2) });
+  };
+  const b = fresh({ roles: routed, extra: twice });
+  const sums = (rule, mod = CR) => JSON.stringify(mod.rolesUsage(b.entries, rule).implementer.usage);
+  eq(sums("last-stop"), '{"requests":5,"input":30,"output":12,"cacheRead":0,"cacheWrite":0,"cost":null}', "last-stop gives the second record's sums");
+  eq(sums("sum"), '{"requests":7,"input":40,"output":17,"cacheRead":0,"cacheWrite":0,"cost":null}', "sum gives the first record's sums more (the two added)");
+  eq(JSON.stringify(CR.rolesUsage(b.entries, "last-stop").reviewer.usage.requests) + "|" + JSON.stringify(CR.rolesUsage(b.entries).implementer.usage.requests), "1|7", "a role that stopped once is the same under both, and the default is sum");
+  eq(["sum", "last-stop", undefined].every((r) => JSON.stringify(V.rolesUsage(b.entries, r)) === JSON.stringify(CR.rolesUsage(b.entries, r))), true, "both copies of rolesUsage agree under each rule");
+  const throws = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
+  eq(throws(() => CR.rolesUsage(b.entries, "max")) + "|" + throws(() => V.rolesUsage(b.entries, "max")), 'unknown usage rule "max"; use sum or last-stop|unknown usage rule "max"; use sum or last-stop', "an unknown rule throws in both copies");
+
+  // the supersede key is session + agent spelling + first; each part alone must keep both stops (worked out by hand: 2 + 5 = 7 requests)
+  const ent = (role, session, first, requests) => ({ kind: "usage", role, session, data: { models: { "m-a": m(requests, 0, 0) }, first, cost: null } });
+  const T0 = "2026-01-01T00:00:00.000Z";
+  const T1 = "2026-01-01T00:01:00.000Z";
+  const reqs = (entries, rule, mod) => mod.rolesUsage(entries, rule).implementer.usage.requests;
+  const agree = (entries) => ["sum", "last-stop"].every((r) => JSON.stringify(V.rolesUsage(entries, r)) === JSON.stringify(CR.rolesUsage(entries, r)));
+  const chains = {
+    first: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-1", T1, 5)],
+    session: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-2", T0, 5)],
+    spelling: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu:implementer", "s-1", T0, 5)],
+    same: [ent("kukulu-implementer", "s-1", T0, 2), ent("kukulu-implementer", "s-1", T0, 5)],
+  };
+  for (const [name, label] of [["first", "last-stop counts both stops of one agent whose first differs"], ["session", "...both stops of two sessions with the same agent and first"], ["spelling", "...both stops of kukulu-implementer and kukulu:implementer in one session with the same first"]]) {
+    eq(reqs(chains[name], "last-stop", CR) + "|" + reqs(chains[name], "last-stop", V), "7|7", label);
+  }
+  eq(reqs(chains.same, "last-stop", CR) + "|" + reqs(chains.same, "last-stop", V), "5|5", "a later stop with the same session, agent and first supersedes the earlier one");
+  eq(Object.values(chains).every(agree), true, "both copies of rolesUsage agree on that chain under sum and last-stop");
+
+  const lastStop = fresh({ roles: routed, extra: twice, usageRule: "last-stop" });
+  eq(run(lastStop.dir).status, 0, "a manifest naming last-stop with last-stop sums verifies");
+  rewriteManifest(lastStop.dir, lastStop.key, (mf) => { mf.roles.implementer.usage = JSON.parse(sums("sum")); });
+  const wrong = run(lastStop.dir);
+  eq(wrong.status, 1, "a last-stop manifest whose sums are the sum rule's fails check 12");
+  like(wrong.stdout, /^verify-attestation: roles: implementer\.usage differs from the log's: \{"requests":5,/m, "...naming the recount");
+  const unknown = fresh({ roles: routed, extra: twice });
+  rewriteManifest(unknown.dir, unknown.key, (mf) => { mf.usageRule = "max"; });
+  const refused = run(unknown.dir);
+  eq(refused.status, 1, "a manifest naming an unknown rule fails check 12");
+  like(refused.stdout, /^verify-attestation: roles: the manifest names usage rule "max", which this verifier does not know$/m, "...with the text");
+  ok(!/differs from the log's/.test(refused.stdout), "...and no recount is attempted");
+  const named = fresh({ roles: routed, extra: twice, usageRule: "sum" });
+  eq(run(named.dir).status + "|" + named.manifest.roles.implementer.usage.requests, "0|7", "a manifest naming sum verifies with the summed counts");
+  const bare = fresh({ roles: routed, extra: twice });
+  eq(("usageRule" in bare.manifest) + "|" + run(bare.dir).status, "false|0", "a manifest with no usageRule is read with the sum rule");
+}
+
 // ---------------------------------------------------------------- unsigned commits under container+proxy (P2-10)
 
 {
@@ -817,7 +889,8 @@ async function summarizedFlight() {
       eq(JSON.stringify(Object.values(manifest.roles).map(({ assurance, reported, usage, ...rest }) => rest)), JSON.stringify(Object.values(entriesOf(repo)[0].data.roles)), "the manifest's roles repeat genesis's roles");
       ok(Object.values(manifest.roles).every((r) => Array.isArray(r.reported) && r.usage.requests === 0 && r.usage.cost === 0), "...with reported and usage (zero here: no subagent stopped)");
       ok(Object.values(manifest.roles).every((r) => r.assurance === "configuration" && r.identity.source === "vendor-asserted"), "...with assurance configuration and identity vendor-asserted for the default routing");
-      eq(Object.keys(manifest).slice(5, 10).join(","), "enforcement,packages,genesis,roles,policy", "enforcement follows mode, packages follows enforcement, and roles follows genesis, in the manifest");
+      eq(Object.keys(manifest).slice(5, 10).join(","), "enforcement,packages,genesis,roles,usageRule", "enforcement follows mode, packages follows enforcement, and roles follows genesis, in the manifest");
+      eq(manifest.usageRule, "last-stop", "a bundle made now carries usageRule last-stop");
       eq(JSON.stringify(manifest.enforcement), '{"level":"hook"}', "a hook flight's manifest records enforcement level hook");
       ok(Object.values(manifest.roles).every((r) => r.assurance === "configuration"), "...and roles with assurance configuration");
       eq(JSON.stringify(manifest.packages), JSON.stringify([{ path: "Cargo.lock", sha256: sha(fs.readFileSync(path.join(repo, "Cargo.lock"))), ecosystem: "cargo", packages: ["cleanflate@0.1.0", "flate2@1.0.30", "serde_json@1.0.117"], outsideClaim: true }]), "the manifest lists each lockfile's packages outside the claim");

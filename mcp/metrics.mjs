@@ -6,8 +6,10 @@ export const METRICS_VERSION = 1;
 export const USAGE_ROLES = ["planner", "implementer", "reviewer", "summarizer", "controller"];
 export const USAGE_KEYS = [
   "v", "harness", "session", "agent", "role", "stage", "round", "models",
-  "first", "last", "activeMs", "toolCalls", "toolErrors", "apiErrors", "cost",
+  "first", "last", "activeMs", "toolMs", "longestToolMs", "toolCalls", "toolErrors", "apiErrors", "cost",
 ];
+// A record written by 0.9.0 has these fifteen: both tool-wait keys absent, read as null.
+const LEGACY_USAGE_KEYS = USAGE_KEYS.filter((k) => k !== "toolMs" && k !== "longestToolMs");
 const ERROR_KEYS = ["v", "harness", "session", "agent", "role", "error"];
 const MODEL_KEYS = ["requests", "input", "output", "cacheRead", "cacheWrite"];
 
@@ -20,7 +22,7 @@ export function validateUsageRecord(record) {
     if (!isPlain(record)) return [`record: must be a plain object, got ${record === null ? "null" : Array.isArray(record) ? "an array" : typeof record}`];
     const problems = [];
     const isError = "error" in record;
-    const want = isError ? ERROR_KEYS : USAGE_KEYS;
+    const want = isError ? ERROR_KEYS : ("toolMs" in record || "longestToolMs" in record ? USAGE_KEYS : LEGACY_USAGE_KEYS);
     for (const k of Object.keys(record)) if (!want.includes(k)) problems.push(`${k}: unknown key; ${isError ? "an error record" : "a usage record"} has only ${want.join(", ")}`);
     for (const k of want) if (!(k in record)) problems.push(`${k}: missing; every key of the record must be present (use null when unknown)`);
     const has = (k) => k in record;
@@ -50,7 +52,7 @@ export function validateUsageRecord(record) {
     for (const k of ["first", "last"]) {
       if (has(k) && record[k] !== null && !(typeof record[k] === "string" && !Number.isNaN(Date.parse(record[k])))) problems.push(`${k}: must be a timestamp string Date.parse accepts, or null`);
     }
-    for (const k of ["activeMs", "toolCalls", "toolErrors", "apiErrors"]) {
+    for (const k of ["activeMs", "toolMs", "longestToolMs", "toolCalls", "toolErrors", "apiErrors"]) {
       if (has(k) && record[k] !== null && !isNat(record[k])) problems.push(`${k}: must be an integer of at least 0 or null`);
     }
     if (has("cost") && record.cost !== null && !(typeof record.cost === "number" && Number.isFinite(record.cost) && record.cost >= 0)) problems.push("cost: must be a number of at least 0 or null");
@@ -96,7 +98,7 @@ function wallOf(timeline, nowText) {
   for (const s of spans) stageMs[s.stage] = (stageMs[s.stage] ?? 0) + s.ms;
   const stageSeconds = Object.fromEntries(Object.entries(stageMs).map(([k, v]) => [k, secs(v)]));
   const activateMs = {};
-  for (const r of records) if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) activateMs[r.runner] = (activateMs[r.runner] ?? 0) + r.ms;
+  for (const r of records) if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) activateMs[r.runner] = (activateMs[r.runner] ?? 0) + r.ms + (isObj(r.shape) && Number.isFinite(r.shape.ms) ? r.shape.ms : 0);
   const activateSeconds = Object.fromEntries(Object.entries(activateMs).map(([k, v]) => [k, secs(v)]));
   const sum = (o) => Object.values(o).reduce((t, v) => t + v, 0);
   return { startedAt, endedAt, seconds, stageSeconds, activateSeconds, idleSeconds: seconds - sum(stageSeconds) - sum(activateSeconds) };
@@ -143,6 +145,7 @@ function treeOf(git) {
 export function usageFromChain(entries) {
   const list = Array.isArray(entries) ? entries : [];
   const records = [];
+  let unattributed = 0;
   for (const e of list) {
     if (!isObj(e) || e.kind !== "usage") continue;
     const named = typeof e.role === "string" ? /^kukulu[-:](planner|implementer|reviewer|summarizer)$/.exec(e.role) : null;
@@ -153,7 +156,10 @@ export function usageFromChain(entries) {
       role = named[1];
       agent = e.role;
     } else if (e.role === "session" && data.role === "controller") role = "controller";
-    else continue;
+    else {
+      unattributed += 1;
+      continue;
+    }
     const base = { v: METRICS_VERSION, harness: data.harness ?? "unknown", session: e.session ?? null, agent, role };
     if (typeof data.error === "string" && data.error) {
       records.push({ ...base, error: data.error.split("\n")[0] });
@@ -161,11 +167,11 @@ export function usageFromChain(entries) {
     }
     records.push(Object.fromEntries(USAGE_KEYS.map((k) => [k, k in base ? base[k] : (data[k] ?? null)])));
   }
-  return { records, chainHead: list.length && typeof list.at(-1)?.hash === "string" ? list.at(-1).hash : null };
+  return { records, chainHead: list.length && typeof list.at(-1)?.hash === "string" ? list.at(-1).hash : null, unattributed };
 }
 
 const TOKEN_KEYS = ["requests", "input", "output", "cacheRead", "cacheWrite"];
-const PER_ROLE_NULLS = ["reported", ...TOKEN_KEYS, "activeSeconds", "outputPerActiveSecond", "toolCalls", "toolErrors", "apiErrors", "cost", "costSource"];
+const PER_ROLE_NULLS = ["reported", ...TOKEN_KEYS, "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolCalls", "toolErrors", "apiErrors", "cost", "costSource"];
 
 // ⚠️ ASSUMPTION: Anthropic first-party list prices, dollars per million tokens, as published on RATES_AS_OF.
 // An adapter whose harness reports no cost leaves the record's cost null, so such a record is priced from its token
@@ -206,7 +212,7 @@ export function priceModels(models) {
   let total = 0;
   for (const [name, m] of Object.entries(models)) {
     const tokens = m.input + m.output + m.cacheRead + m.cacheWrite;
-    if (tokens === 0) continue; // an API-error row (`<synthetic>`) bills nothing
+    if (tokens === 0) continue; // an API-error row (`<synthetic>`) costs nothing
     const r = rateFor(name);
     if (!r) return null;
     total += (m.input * r.input + m.output * r.output + m.cacheRead * r.cacheRead + m.cacheWrite * r.input * CACHE_WRITE_MULTIPLIER) / 1e6;
@@ -214,7 +220,26 @@ export function priceModels(models) {
   return Math.round(total * 1e6) / 1e6;
 }
 
-/** The records that count: valid full records, the controller's last per session, and in general mode the last of a repeated stop. */
+/**
+ * What could not be read, by reason (SPEC C-03): error-form records, records that are not and fail the schema, `usage.jsonl` lines
+ * that were not JSON and chain entries of an agent the metrics cannot place. A count the input does not carry is null.
+ */
+function unreadOf(usage) {
+  const list = Array.isArray(usage?.records) ? usage.records : [];
+  const isError = (r) => isObj(r) && "error" in r;
+  return {
+    unparsed: Number.isInteger(usage?.unparsed) ? usage.unparsed : null,
+    error: list.filter(isError).length,
+    invalid: list.filter((r) => !isError(r) && validateUsageRecord(r).length > 0).length,
+    unattributed: Number.isInteger(usage?.unattributed) ? usage.unattributed : null,
+  };
+}
+
+/**
+ * The records that count: valid full records, the controller's last per session, and, in both modes, a role agent's last
+ * stop (a record supersedes an earlier one with the same session, agent and first request). `superseded` is how many
+ * role-agent records that rule dropped.
+ */
 function countedRecords(usage) {
   const valid = (Array.isArray(usage?.records) ? usage.records : []).filter((r) => isObj(r) && !("error" in r) && validateUsageRecord(r).length === 0);
   const lastOf = (list, keyOf) => {
@@ -224,14 +249,19 @@ function countedRecords(usage) {
   };
   const controller = lastOf(valid.filter((r) => r.role === "controller"), (r) => String(r.session));
   const others = valid.filter((r) => r.role !== "controller");
-  return [...(usage.source === "usage.jsonl" ? lastOf(others, (r) => JSON.stringify([r.session, r.agent, r.first])) : others), ...controller];
+  const stops = lastOf(others, (r) => JSON.stringify([r.session, r.agent, r.first]));
+  return { records: [...stops, ...controller], superseded: others.length - stops.length };
 }
 
-function rolesAndTotals(usage, routing) {
-  const records = usage ? countedRecords(usage) : [];
+// The timeline stage each role's own time is measured by; the controller has none.
+const STAGE_OF_ROLE = { planner: "plan", implementer: "implement", reviewer: "review", summarizer: "summarize" };
+
+function rolesAndTotals(usage, routing, spans = null) {
+  const counted = usage ? countedRecords(usage) : { records: [], superseded: 0 };
+  const records = counted.records;
   const roles = {};
   const missing = [];
-  const sums = { requests: 0, input: 0, output: 0, cost: 0 };
+  const sums = { requests: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0, cost: 0 };
   let costKnown = true;
   for (const role of USAGE_ROLES) {
     const route = role !== "controller" && isObj(routing) && isObj(routing[role]) ? routing[role] : {};
@@ -245,14 +275,24 @@ function rolesAndTotals(usage, routing) {
     const tokens = Object.fromEntries(TOKEN_KEYS.map((k) => [k, 0]));
     const reported = new Set();
     for (const r of mine) for (const [name, m] of Object.entries(r.models)) {
+      // An entry with no tokens at all is a request the runner refused: it is not a request, and its model is not one the runner served.
+      if (m.input === 0 && m.output === 0 && m.cacheRead === 0 && m.cacheWrite === 0) continue;
       reported.add(name);
       for (const k of TOKEN_KEYS) tokens[k] += m[k];
     }
+    // A 0.9.0 record has no toolMs: its value is undefined, which is no number and counts as absent.
     const sumOf = (key) => {
-      const values = mine.map((r) => r[key]).filter((v) => v !== null);
+      const values = mine.map((r) => r[key]).filter((v) => typeof v === "number");
       return values.length ? values.reduce((t, v) => t + v, 0) : null;
     };
     const activeMs = sumOf("activeMs");
+    const toolMs = sumOf("toolMs");
+    const longest = mine.map((r) => r.longestToolMs).filter((v) => typeof v === "number");
+    // The role's own stage spans over every round; an open span counts up to now. Null without a timeline or a span of that stage.
+    const own = spans && STAGE_OF_ROLE[role] ? spans.filter((x) => x.stage === STAGE_OF_ROLE[role]) : [];
+    const stageSeconds = own.length ? secs(own.reduce((t, x) => t + x.ms, 0)) : null;
+    const activeSeconds = activeMs === null ? null : secs(activeMs);
+    const toolSeconds = toolMs === null ? null : secs(toolMs);
     // A role on a non-Anthropic runner is never priced, even when its model name looks like one; the controller has
     // no routed runner, so it is priced from the model names alone (a local model has no rate).
     const priceable = role === "controller" || head.runner === "anthropic";
@@ -263,23 +303,29 @@ function rolesAndTotals(usage, routing) {
       ...head,
       reported: [...reported].sort(),
       ...tokens,
-      activeSeconds: activeMs === null ? null : secs(activeMs),
+      activeSeconds,
       outputPerActiveSecond: activeMs ? Math.round((tokens.output / (activeMs / 1000)) * 10) / 10 : null,
+      stageSeconds,
+      toolSeconds,
+      longestToolSeconds: longest.length ? secs(Math.max(...longest)) : null,
+      // What is left of the stage after model wait and tool wait; never clamped, so a negative number shows the sums disagree.
+      otherSeconds: stageSeconds === null || activeSeconds === null || toolSeconds === null ? null : stageSeconds - activeSeconds - toolSeconds,
       toolCalls: sumOf("toolCalls"),
       toolErrors: sumOf("toolErrors"),
       apiErrors: sumOf("apiErrors"),
       cost: costed ? Math.round(costs.reduce((t, c) => t + c.value, 0) * 1e6) / 1e6 : null,
       costSource: costed ? (sources.length === 1 ? sources[0] : "mixed") : null,
     };
-    for (const k of ["requests", "input", "output"]) sums[k] += tokens[k];
+    for (const k of ["requests", "input", "cacheRead", "cacheWrite", "output"]) sums[k] += tokens[k];
     if (roles[role].cost === null) costKnown = false;
     else sums.cost += roles[role].cost;
   }
   const any = missing.length < USAGE_ROLES.length;
   return {
     count: records.length,
+    superseded: counted.superseded,
     roles,
-    totals: { requests: any ? sums.requests : null, input: any ? sums.input : null, output: any ? sums.output : null, cost: any && costKnown ? Math.round(sums.cost * 1e6) / 1e6 : null, missing },
+    totals: { requests: any ? sums.requests : null, input: any ? sums.input : null, cacheRead: any ? sums.cacheRead : null, cacheWrite: any ? sums.cacheWrite : null, output: any ? sums.output : null, cost: any && costKnown ? Math.round(sums.cost * 1e6) / 1e6 : null, missing },
   };
 }
 
@@ -302,14 +348,15 @@ export function buildMetrics(inputs = {}) {
   const spec = isObj(i.spec) && typeof i.spec.title === "string" && typeof i.spec.sha256 === "string" ? { title: i.spec.title, sha256: i.spec.sha256 } : null;
   const timeline = state && Array.isArray(state.timeline) ? state.timeline : null;
   const usageIn = isObj(i.usage) ? i.usage : null;
-  const per = rolesAndTotals(usageIn, i.routing);
+  const per = rolesAndTotals(usageIn, i.routing, timeline ? spansOf(timeline, stamp(i.now)).spans : null);
   return {
     v: METRICS_VERSION,
     plugin: i.plugin ?? null,
     flight: i.flight ?? null,
     spec,
     harness: state && Array.isArray(state.harness) && state.harness.length ? state.harness : [{ name: "unknown", version: null }],
-    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, chainHead: usageIn.chainHead ?? null } : null,
+    rates: { asOf: RATES_AS_OF },
+    usage: usageIn ? { source: usageIn.source ?? null, records: per.count, superseded: per.superseded, unread: unreadOf(usageIn), chainHead: usageIn.chainHead ?? null } : null,
     mode: genesis ? (genesis.mode ?? "clean-room") : "general",
     enforcement: genesis ? ("enforcement" in genesis ? genesis.enforcement : "hook") : null,
     outcome: {
@@ -336,7 +383,11 @@ export function buildMetrics(inputs = {}) {
       guardReblocks: counter("guardReblocks"),
       verifyRuns: counter("verifyRuns"),
       verifyFailures: counter("verifyFailures"),
+      mutantsRun: counter("mutantsRun"),
+      mutantsSurvived: counter("mutantsSurvived"),
       activateFailures: counter("activateFailures"),
+      stageReoffers: counter("stageReoffers"),
+      repeatRefusals: counter("repeatRefusals"),
     },
     tree: treeOf(i.git),
   };
@@ -347,7 +398,10 @@ export function buildMetrics(inputs = {}) {
 const NOT_RECORDED = "not recorded";
 const STAGE_ORDER = ["plan", "implement", "review", "summarize"];
 const FACT_ROLES = ["model", "runner", "family"];
-const USAGE_ROWS = ["requests", "input", "output", "activeSeconds", "outputPerActiveSecond", "toolErrors", "cost"];
+const USAGE_ROWS = ["requests", "input", "cacheRead", "cacheWrite", "output", "activeSeconds", "outputPerActiveSecond", "stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds", "toolCalls", "toolErrors", "apiErrors", "cost"];
+// Fields added after 0.9.0 are absent from an older file, which is not the same as null: it was never recorded.
+const ROW_LABELS = { cacheRead: "cache read", cacheWrite: "cache write", stageSeconds: "stage seconds", toolSeconds: "tool wait", longestToolSeconds: "longest tool wait", otherSeconds: "other", toolCalls: "tool calls", apiErrors: "API errors" };
+const ADDED_ROWS = new Set(["stageSeconds", "toolSeconds", "longestToolSeconds", "otherSeconds"]);
 
 const orderedStages = (names) => [...STAGE_ORDER.filter((s) => names.includes(s)), ...names.filter((s) => !STAGE_ORDER.includes(s)).sort()];
 
@@ -397,17 +451,24 @@ export function compareMetrics(a, b) {
     const [ea, eb] = [A.roles?.[role], B.roles?.[role]];
     for (const k of FACT_ROLES) roles.push(row(`${role} ${k}`, ea?.[k], eb?.[k]));
     for (const k of USAGE_ROWS) {
-      const val = (e) => (isObj(e) ? (e.usage === null ? NOT_RECORDED : (e[k] ?? null)) : null);
-      roles.push(row(`${role} ${k}`, val(ea), val(eb)));
+      const val = (e) => {
+        if (!isObj(e)) return null;
+        if (e.usage === null) return NOT_RECORDED;
+        if (ADDED_ROWS.has(k) && !(k in e)) return NOT_RECORDED;
+        return e[k] ?? null;
+      };
+      roles.push(row(`${role} ${ROW_LABELS[k] ?? k}`, val(ea), val(eb)));
     }
   }
-  for (const k of ["requests", "input", "output", "cost"]) {
+  for (const k of ["requests", "input", "cacheRead", "cacheWrite", "output", "cost"]) {
     const val = (m) => {
       if (!isObj(m.totals)) return null;
+      // the cache totals are new in 0.9.1: a file without them never recorded them
+      if ((k === "cacheRead" || k === "cacheWrite") && !(k in m.totals)) return NOT_RECORDED;
       const missing = Array.isArray(m.totals.missing) ? m.totals.missing : [];
       return missing.length ? { value: m.totals[k] ?? null, partial: missing } : (m.totals[k] ?? null);
     };
-    roles.push(row(`totals ${k}`, val(A), val(B)));
+    roles.push(row(`totals ${ROW_LABELS[k] ?? k}`, val(A), val(B)));
   }
 
   const categories = keysOf(A.friction?.feedback, B.friction?.feedback).sort();
@@ -416,15 +477,34 @@ export function compareMetrics(a, b) {
     row("guardReblocks", num(A, "friction", "guardReblocks"), num(B, "friction", "guardReblocks")),
     row("verifyRuns", num(A, "friction", "verifyRuns"), num(B, "friction", "verifyRuns")),
     row("verifyFailures", num(A, "friction", "verifyFailures"), num(B, "friction", "verifyFailures")),
+    // Counters added after 0.9.0: a file without the key never recorded them, which is not the same as null.
+    ...["mutantsRun", "mutantsSurvived"].map((k) => {
+      const val = (m) => (isObj(m.friction) && !(k in m.friction) ? NOT_RECORDED : num(m, "friction", k));
+      return row(k, val(A), val(B));
+    }),
     row("tasksReopened", num(A, "tasks", "reopened"), num(B, "tasks", "reopened")),
     row("activateFailures", num(A, "friction", "activateFailures"), num(B, "friction", "activateFailures")),
+    // counters added after 0.9.0 are absent from an older file, which is not the same as null
+    row("stageReoffers", isObj(A.friction) && !("stageReoffers" in A.friction) ? NOT_RECORDED : num(A, "friction", "stageReoffers"), isObj(B.friction) && !("stageReoffers" in B.friction) ? NOT_RECORDED : num(B, "friction", "stageReoffers")),
+    row("repeatRefusals", isObj(A.friction) && !("repeatRefusals" in A.friction) ? NOT_RECORDED : num(A, "friction", "repeatRefusals"), isObj(B.friction) && !("repeatRefusals" in B.friction) ? NOT_RECORDED : num(B, "friction", "repeatRefusals")),
   ];
 
-  const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null });
+  // The usage entries that could not be read, summed over unparsed, error and invalid (a null counts as 0; unattributed is not a read failure), or "not recorded" for a file that has no usage.unread.
+  const unreadSum = (m) => (isObj(m.usage) && isObj(m.usage.unread) ? ["unparsed", "error", "invalid"].reduce((t, k) => t + (Number.isInteger(m.usage.unread[k]) ? m.usage.unread[k] : 0), 0) : NOT_RECORDED);
+  // the model the reviewer shares with the implementer, or null
+  const sameModelOf = (m) => (typeof m.roles?.reviewer?.model === "string" && m.roles.reviewer.model === m.roles?.implementer?.model ? m.roles.reviewer.model : null);
+  const head = (m) => ({ flight: m.flight ?? null, harness: Array.isArray(m.harness) ? m.harness : null, plugin: m.plugin ?? null, mode: m.mode ?? null, specSha256: m.spec?.sha256 ?? null, unread: unreadSum(m) });
   const [ha, hb] = [head(A), head(B)];
   return {
     v: METRICS_VERSION,
-    header: { a: ha, b: hb, sameSpec: typeof ha.specSha256 === "string" && ha.specSha256 === hb.specSha256 },
+    header: {
+      a: ha,
+      b: hb,
+      sameSpec: typeof ha.specSha256 === "string" && ha.specSha256 === hb.specSha256,
+      // the date of each side's rate table (a file without rates never said), and the model a reviewer shared with its implementer
+      rates: { a: typeof A.rates?.asOf === "string" ? A.rates.asOf : NOT_RECORDED, b: typeof B.rates?.asOf === "string" ? B.rates.asOf : NOT_RECORDED },
+      sameModel: { a: sameModelOf(A), b: sameModelOf(B) },
+    },
     sections: { outcome, wall, rounds, roles, friction },
   };
 }

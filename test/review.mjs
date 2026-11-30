@@ -546,6 +546,8 @@ function mutationRepo({ config = {} } = {}) {
   writeFile(repo, "test/add.test.mjs", ADD_TEST);
   git(repo, ["add", "-A"]);
   git(repo, ["commit", "-qm", "add the fixture sources"]);
+  // A real flight keeps its state file out of the tree; the mutant counts write state.review there. The feedback file stays committable.
+  fs.appendFileSync(path.join(repo, ".git", "info", "exclude"), ".kukulu/state.json\n");
   return repo;
 }
 
@@ -588,15 +590,18 @@ const untouched = (repo, head) => {
   await withServer(repo, async ({ call }) => {
     const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b", confirmKill: true });
     eq(r.killed, true, "a mutant only a constraint catches is killed by that rule");
-    like(r.verdict, /killed: constraint no-subtraction caught the mutation/, "...with a verdict naming the rule");
+    like(r.verdict, /killed: constraint no-subtraction caught the mutation/, "a mutant a constraint catches is killed as before, with a verdict naming the rule");
     eq(r.constraints.ok, false, "...and constraints.ok is false");
-    eq(r.constraints.results[0].hits[0].file, "src/add.mjs", "...with the hit");
+    eq(JSON.stringify(r.constraints), '{"ok":false,"total":1,"failing":["no-subtraction"]}', "...with the failing rule's id in failing, as a summary (no per-rule results)");
     eq(r.confirm, undefined, "confirmKill does not re-run anything for a constraint-only kill");
     eq(readFile(repo, "src/add.mjs"), ADD_SRC, "the mutated file is restored after a constraint kill");
     untouched(repo, head);
     const s = await call("kukulu_mutate", { file: "src/add.mjs", find: "() => 1", replace: "() => 2" });
     eq(s.killed, false, "a mutant nothing catches survives");
     eq(s.constraints.ok, true, "...with constraints.ok true");
+    eq(JSON.stringify(s.constraints), '{"ok":true,"total":1,"failing":[]}', "a mutant no constraint catches returns the summary with ok true and failing [] (total is the number of rules, no per-rule results)");
+    const v = await call("kukulu_verify");
+    ok(Array.isArray(v.constraints.results) && v.constraints.results.length === 1, "kukulu_verify still returns the full list");
     untouched(repo, head);
   });
 }
@@ -1103,6 +1108,38 @@ const ghCalls = (ghDir) => readFile(ghDir, "calls.log").split("\n").filter(Boole
   }, opts);
 }
 
+// A merged or closed pull request on the branch is not this flight's (P4-10, C-10).
+for (const [state, fixture] of [["merged", "pr-merged.json"], ["closed", "pr-closed.json"]]) {
+  const { repo, ghDir, opts } = finalizeRepo({ policies: { pr: "draft" } });
+  writeFile(ghDir, "pr.json", ghFixture(fixture));
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  const stateBefore = readFile(repo, ".kukulu/state.json");
+  await withServer(repo, async ({ call }) => {
+    isError(await call("kukulu_pr_finalize", { breaking: false }), new RegExp(`^the pull request for build/x is ${state}, so it is not this flight's\\. Call kukulu_run_finish to open a new draft, or push the branch under a new name$`), `kukulu_pr_finalize refuses ${state === "merged" ? "a merged pull request with the text" : "...and a closed one"}`);
+  }, opts);
+  eq(git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, ".kukulu/state.json") === stateBefore), head + "|true", "...with HEAD unmoved and state unchanged");
+  eq(git(repo, ["ls-remote", "origin"]), "", "...and nothing pushed");
+  eq(ghCalls(ghDir).filter((c) => c.startsWith("pr ready") || c.startsWith("pr merge")).length, 0, "...and gh never marked it ready or merged");
+}
+
+{
+  const { repo, ghDir, opts } = finalizeRepo({ signed: true, policies: { pr: "none" } });
+  writeFile(ghDir, "pr.json", ghFixture("pr-merged.json"));
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    ok(!r.isError, "with policies.pr none it does not look at the pull request");
+    eq(fs.existsSync(path.join(ghDir, "calls.log")) ? ghCalls(ghDir).filter((c) => c.startsWith("pr view")).length : 0, 0, "...and runs no gh pr view");
+  }, opts);
+}
+
+{
+  const { repo, opts } = finalizeRepo({ signed: true, policies: { pr: "draft" } });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    eq(r.unsigned, 0, "an open pull request finalizes as before");
+  }, opts);
+}
+
 for (const [label, args, policies, expect, mergeFails] of [
   ["no policies block", { breaking: false }, null, { calls: ["pr ready"], merge: "skipped: policy", ready: true }],
   ["auto, not breaking", { breaking: false }, {}, { calls: ["pr ready", "pr merge --auto --merge --subject Widget thing (#1)"], merge: "enabled", ready: true }],
@@ -1179,6 +1216,30 @@ eq((await finalizeWithChangelog(changelog(BREAKING_ENTRY), { breaking: true })).
   }, opts);
 }
 eq((await finalizeWithChangelog(changelog("## [Unreleased]\n\n### Breaking changes\n\n- y\n\n" + PLAIN_ENTRY), {})).res.breaking, true, "[Unreleased] counts as the newest entry when it is first");
+
+// Entries headed without brackets are read too (P4-11, C-11).
+for (const [label, heading] of [["## 0.1.0", "## 0.1.0"], ["## v0.1.0", "## v0.1.0"], ["## [0.1.0]", "## [0.1.0]"], ["## Unreleased", "## Unreleased"]]) {
+  const { res } = await finalizeWithChangelog(changelog(`${heading}\n\n### Changed\n\n- x\n\n### Breaking changes\n\n- y\n`), {});
+  eq(res.breaking + "|" + res.breakingSource, "true|changelog", `a changelog headed ${label} gives a verdict with {}${heading === "## [0.1.0]" ? ", as before" : ""}`);
+}
+{
+  const { res } = await finalizeWithChangelog(changelog("## Unreleased\n\n### Breaking changes\n\n- y\n\n## 0.1.0\n\n### Added\n\n- z\n"), {});
+  eq(res.breaking, true, "## Unreleased is read as the newest entry when it is first");
+}
+{
+  const unreadable = changelog("Some notes\n\n## Notes\n\n- nothing numbered\n");
+  const { repo, opts } = finalizeRepo({ signed: true });
+  writeFile(repo, "CHANGELOG.md", unreadable);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "docs: changelog"]);
+  const head = git(repo, ["rev-parse", "HEAD"]);
+  await withServer(repo, async ({ call }) => {
+    isError(await call("kukulu_pr_finalize", {}), /^CHANGELOG\.md has no entry heading kukulu_pr_finalize can read \(## \[x\.y\.z\] or ## x\.y\.z\), so it cannot decide whether this flight is breaking\. Call kukulu_pr_finalize again with breaking: true or false, from SUMMARY\.md's Breaking call$/, "a changelog with no entry heading and no breaking is refused with the text");
+    eq(git(repo, ["rev-parse", "HEAD"]), head, "...writing nothing");
+    const r = await call("kukulu_pr_finalize", { breaking: false });
+    eq(r.breaking + "|" + r.breakingSource, "false|caller", "the same changelog with breaking: false finalizes");
+  }, opts);
+}
 
 // ---------------------------------------------------------------- finalize waits only when signatures are expected (B-03)
 
@@ -1686,6 +1747,18 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
     }, opts);
   }
 
+  // tree.commits counts the commit that carries the file (P4-07)
+  {
+    const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready" } });
+    const countAt = (rev) => Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", rev])}..${rev}`]));
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_pr_finalize", { breaking: false });
+      const [sha] = metricsCommits(repo);
+      eq(JSON.parse(readFile(repo, "docs/METRICS.json")).tree.commits, countAt(sha), "after kukulu_pr_finalize the committed file's tree.commits equals git's count at the metrics commit");
+      const live = await call("kukulu_metrics");
+      eq(live.tree.commits, countAt("HEAD"), "kukulu_metrics reports the count as it is");
+    }, opts);
+  }
   // policies.metrics false
   {
     const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready", metrics: false } });
@@ -1718,6 +1791,228 @@ const remoteTag = (remote, tag) => spawnSync("git", ["-C", remote, "rev-parse", 
       ok(sig !== "N" && sig !== "B", "...and the metrics commit is signed afterwards");
     }, { env: { ...opts.env, GIT_CONFIG_GLOBAL: fakeSignerGlobal(gpg) } });
   }
+}
+
+// ---------------------------------------------------------------- mutant counters (P1-06)
+
+{
+  const repo = mutationRepo();
+  const stateOf = () => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  await withServer(repo, async ({ call }) => {
+    const killed = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    eq(killed.killed, true, "(setup) the first mutant is killed");
+    let c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "1|0", "a killed mutant counts mutantsRun 1 and mutantsSurvived 0");
+    const survived = await call("kukulu_mutate", { file: "src/add.mjs", find: "() => 1", replace: "() => 2" });
+    eq(survived.killed, false, "(setup) the second mutant survives");
+    c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "2|1", "a survived mutant counts both");
+    eq(JSON.stringify(stateOf().review), JSON.stringify({ round: 1, mutantsRun: 2, mutantsSurvived: 1 }), "state.review names the review in progress and holds its counts");
+    eq(readFile(repo, "src/add.mjs"), ADD_SRC, "a second mutant after the first finds its file clean and restores only its own residue");
+    eq(stateOf().review.mutantsRun, 2, "...and .kukulu/state.json still holds the count");
+    isError(await call("kukulu_mutate", { file: "src/add.mjs", find: "no such text", replace: "x" }), /./, "a refused kukulu_mutate is an error");
+    c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived + "|" + stateOf().review.mutantsRun, "2|1|2", "...and counts nothing");
+  });
+  setState(repo, { round: 2 });
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    eq(JSON.stringify(stateOf().review), JSON.stringify({ round: 3, mutantsRun: 1, mutantsSurvived: 0 }), "state.review of another round is replaced by fresh counts for the review in progress (round + 1)");
+  });
+}
+{
+  const repo = mutationRepo({ config: { verify: ["false"] } });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b", confirmKill: true });
+    eq(r.inconclusive, true, "(setup) a command that fails without the mutation is inconclusive");
+    const c = (await call("kukulu_status")).counters;
+    eq(c.mutantsRun + "|" + c.mutantsSurvived, "1|0", "an inconclusive result counts a run and no survivor");
+  });
+}
+{
+  const repo = mutationRepo();
+  fs.mkdirSync(path.join(repo, ".kukulu", "metrics", "counters.json"), { recursive: true });
+  await withServer(repo, async ({ call }) => {
+    const r = await call("kukulu_mutate", { file: "src/add.mjs", find: "a + b", replace: "a - b" });
+    like(r.countersNote, /mutantsRun counter was not recorded/, "a counters file that cannot be written is a countersNote");
+    eq(r.killed + "|" + /^killed/.test(r.verdict), "true|true", "...and the result is otherwise the same");
+    eq(readFile(repo, "src/add.mjs"), ADD_SRC, "...with the file restored");
+  });
+}
+
+// ---------------------------------------------------------------- a submission that hides survivors (P1-07)
+
+{
+  const survivorRepo = ({ round = 0, verdict = "CHANGES REQUESTED", review = { round: round + 1, mutantsRun: 4, mutantsSurvived: 2 } } = {}) => {
+    const repo = reviewableRepo({ round, verdict });
+    setState(repo, { review });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: mutants counted"]);
+    return repo;
+  };
+  const stateOf = (repo) => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  const MUTANT = { ...FIX, title: "Kill the survivor", source: "mutation" };
+  const TEXT = '2 mutant(s) survived in this review and no fix task has source "mutation". A task written because a mutant survived has source "mutation", whatever else you also found by reading. Correct the sources and resubmit; if none of your tasks comes from a survivor, resubmit with survivorsReviewed: true';
+
+  {
+    const repo = survivorRepo();
+    const before = ["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX] });
+      eq(r.error, TEXT, "survivors and no mutation task are refused with the text");
+      eq(["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]), before + "|" + head, "...with REVIEW.md, PLAN.md, PROGRESS.md and HEAD unchanged");
+      eq(stateOf(repo).review.mutantsSurvived, 2, "...and state.review kept");
+      const ok1 = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX, MUTANT] });
+      ok(!ok1.error, "the same submission is accepted with one mutation task");
+      eq("review" in stateOf(repo), false, "state.review is reset after a CHANGES REQUESTED submission");
+    });
+  }
+  {
+    const repo = survivorRepo();
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: true });
+      ok(!r.error, "...and with survivorsReviewed: true" + (r.error ? `: ${r.error}` : ""));
+    });
+  }
+  {
+    const repo = survivorRepo({ round: 2 });
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX] });
+      ok(!r.error, "no refusal past mutationFixRounds" + (r.error ? `: ${r.error}` : ""));
+    });
+  }
+  {
+    const repo = survivorRepo({ verdict: "APPROVED" });
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "APPROVED" });
+      ok(!r.error, "no refusal with an APPROVED verdict" + (r.error ? `: ${r.error}` : ""));
+      eq("review" in stateOf(repo), false, "state.review is reset after an APPROVED one");
+    });
+  }
+  {
+    const repo = survivorRepo();
+    const before = ["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: false });
+      eq(r.error, TEXT, "survivorsReviewed: false with survivors and no mutation task is refused with the text");
+      eq(["docs/REVIEW.md", "docs/PLAN.md", "docs/PROGRESS.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]), before + "|" + head, "...and nothing is written");
+    });
+  }
+  {
+    const repo = survivorRepo();
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_review_submit", { verdict: "CHANGES REQUESTED", tasks: [FIX], survivorsReviewed: "yes" });
+      eq(r.error, "survivorsReviewed must be a boolean", "survivorsReviewed: \"yes\" is refused as not a boolean");
+      eq(git(repo, ["rev-parse", "HEAD"]), head, "...before anything is written");
+    });
+  }
+}
+
+// ---------------------------------------------------------------- the archived metrics after the summarizer (P1-08)
+
+{
+  const metricsCommits = (repo) => git(repo, ["log", "--format=%H", "--grep=^chore: flight metrics$"]).split("\n").filter(Boolean);
+  const SUMMARIZER = { v: 1, harness: "claude-code", session: "s-s", agent: "kukulu-summarizer", role: "summarizer", stage: "summarize", round: 0, models: { "m-s": { requests: 1, input: 10, output: 5, cacheRead: 0, cacheWrite: 0 } }, first: "2026-01-01T00:00:10.000Z", last: "2026-01-01T00:00:20.000Z", activeMs: 1000, toolCalls: 1, toolErrors: 0, apiErrors: 0, cost: 0.5 };
+  const open = (policies) => {
+    const { repo, opts } = finalizeRepo({ signed: true, policies: { finalize: "ready", ...policies } });
+    setState(repo, { timeline: [{ event: "start", stage: "summarize", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: open summarize span"]);
+    return { repo, opts };
+  };
+  const addSummarizer = (repo) => {
+    fs.mkdirSync(path.join(repo, ".kukulu", "metrics"), { recursive: true });
+    fs.appendFileSync(path.join(repo, ".kukulu", "metrics", "usage.jsonl"), `${JSON.stringify(SUMMARIZER)}\n`);
+  };
+  const archivedState = (repo) => JSON.parse(readFile(repo, "docs/flights/w1/state.json"));
+
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      ok(!(await call("kukulu_flight_archive", { slug: "w1" })).error, "(setup) the flight archives");
+      await call("kukulu_pr_finalize", { breaking: false });
+      eq(JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json")).totals.missing.includes("summarizer"), true, "(setup) finalize wrote the file without the summarizer");
+      addSummarizer(repo);
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.metricsNote, "done|undefined", "kukulu_next after the summarizer returns done");
+      const m = JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json"));
+      eq(m.roles.summarizer.requests + "|" + m.totals.missing.includes("summarizer"), "1|false", "the archived METRICS.json has a summarizer usage and totals.missing without summarizer");
+      const last = archivedState(repo).timeline.at(-1);
+      eq(last.event + "|" + last.stage, "end|summarize", "the archived state's summarize span is closed");
+      eq(git(repo, ["rev-list", "--count", `${head}..HEAD`]) + "|" + subject(repo), "1|chore: flight metrics", "HEAD moved by one commit, chore: flight metrics");
+      const after = git(repo, ["rev-parse", "HEAD"]);
+      const again = await call("kukulu_next");
+      eq(again.stage + "|" + git(repo, ["rev-parse", "HEAD"]), `done|${after}`, "a second kukulu_next moves nothing");
+    }, opts);
+  }
+  {
+    // An archive that is already on the base branch (a merged flight, or one archived by an older version) is left alone.
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      ok(!(await call("kukulu_flight_archive", { slug: "w1" })).error, "(setup) the flight archives on its build branch");
+    }, opts);
+    git(repo, ["checkout", "-q", "main"]);
+    git(repo, ["merge", "-q", "--ff-only", "build/x"]);
+    addSummarizer(repo);
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const state = readFile(repo, "docs/flights/w1/state.json");
+    const metrics = hasFile(repo, "docs/flights/w1/METRICS.json") ? readFile(repo, "docs/flights/w1/METRICS.json") : null;
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.stage + "|" + n.metricsNote, "done|undefined", "kukulu_next on the base branch, with the archive merged, returns done with no note");
+      eq(git(repo, ["rev-parse", "HEAD"]) + "|" + git(repo, ["status", "--porcelain", "--", "docs"]), `${head}|`, "...and commits nothing to the base branch");
+      eq(readFile(repo, "docs/flights/w1/state.json") === state, true, "...with the archived state byte-identical, its summarize span still open");
+      eq(hasFile(repo, "docs/flights/w1/METRICS.json") ? readFile(repo, "docs/flights/w1/METRICS.json") : null, metrics, "...and the archived METRICS.json not rewritten from this machine's usage");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({ metrics: false });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      addSummarizer(repo);
+      await call("kukulu_next");
+      eq(archivedState(repo).timeline.at(-1).event + "|" + hasFile(repo, "docs/flights/w1/METRICS.json"), "end|false", "with policies.metrics false the span is closed and no METRICS.json is written");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      fs.mkdirSync(path.join(repo, "docs", "flights", "w1", "METRICS.json"));
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const before = readFile(repo, "docs/flights/w1/state.json");
+      const n = await call("kukulu_next");
+      ok(n.stage === "done" && /METRICS\.json is a directory/.test(n.metricsNote ?? ""), "a directory where METRICS.json belongs gives metricsNote and still done");
+      eq(git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, "docs/flights/w1/state.json") === before), `${head}|true`, "...with HEAD unmoved and the archived state byte-identical");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+    }, opts);
+    const archivedAt = JSON.parse(readFile(repo, ".kukulu/state.json")).archived.at;
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      eq(archivedState(repo).timeline.at(-1).at, archivedAt, "an archive made before this process started is closed at archived.at");
+    }, opts);
+  }
+  {
+    const { repo, opts } = open({});
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_flight_archive", { slug: "w1" });
+      await call("kukulu_pr_finalize", { breaking: false });
+      addSummarizer(repo);
+      await call("kukulu_next");
+      const countAt = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+      eq(JSON.parse(readFile(repo, "docs/flights/w1/METRICS.json")).tree.commits, countAt, "after the rewrite that follows the summarizer it equals git's count at HEAD");
+    }, opts);
+  }
+
 }
 
 finish();

@@ -28,7 +28,7 @@ The review-loop bounds are the only options. "max review rounds N" (or "maximum 
 
 On a project's first flight, every stage runs on the plugin's own `kukulu:<role>` agent, with the routed model passed as an alias. The generated `kukulu-<role>` agents land in a `.claude/agents` directory this session created, and Claude Code loads a new agents directory only in the next session. `kukulu_next` names the plugin agent outright, so this is quiet. One difference matters: plugin agents ignore `permissionMode`, so the first flight's stages run under your session's own permission mode. Start the session in `acceptEdits` mode, or a stage may be refused the `Write` tool and fall back to writing files with a shell heredoc. From the second flight on, the generated agents carry the routed `effort` and `permissionMode` themselves.
 
-An implementer that hits a permission prompt sits there until the guard's cap trips, hours later, having done nothing. The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which covers file edits.
+An implementer that hits a permission prompt sits there until the guard's cap trips, hours later, having done nothing. The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which covers file edits. What Claude Code's documentation says of a subagent's `permissionMode` (read 2026-11-27, [sub-agents](https://code.claude.com/docs/en/sub-agents), not tried here): in a session in `acceptEdits`, `auto` or `bypassPermissions` the session's mode applies and the agent file's is ignored.
 
 MCP tool calls need one allow rule, since a subagent's permission mode does not cover them:
 
@@ -81,7 +81,7 @@ Every task that was skipped because of it comes back too, transitively. A depend
 
 ## Halts
 
-Six things halt a flight on purpose.
+Eleven things halt a flight on purpose.
 
 **Owner action needed.** When the review finds nothing wrong and the only open item is a task blocked on something only you can do, the reviewer calls `kukulu_run_halt` with `owner action needed: <task id>: <what you must do>` instead of a verdict. Do what it says, then call `kukulu_run_resume({ reason })`; the next `kukulu_next` is the review stage again, and the reviewer unblocks the task with your answer.
 
@@ -104,12 +104,26 @@ To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what 
 
 **A runner that does not serve its model.** When a role's runner has `activate: "warm"` and the one-token request `kukulu_next` sends before the stage does not succeed within `activateTimeoutMs`, the stage does not start. `kukulu_next` returns `halt` with `runner <name> did not serve <served id> within <N> ms (<error>). It serves: <ids>. Fix the runner or the routing, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, records the failed `activate` in the timeline and commits `chore: stage end`. Fix the runner (load the model, correct `servedAs`), then call `kukulu_run_resume`; the next `kukulu_next` probes again.
 
+**A runner that rejects the harness's requests.** When a role's runner has `activate: "shape"` and, after it served the one-token request, rejects a request shaped like the harness's own (a chat template that refuses a system message after a user message, for one), the stage does not start. `kukulu_next` returns `halt` with `runner <name> answered a one-token request for <served id> but rejected a request shaped like the harness's (<error>). No stage can run on it as it is served now. See "When the runner rejects the harness's requests" in docs/local-runners.md, fix the runner, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, records the failed `activate` (with `shape: { ok: false, ms }`) and counts `activateFailures`. Fix the runner and call `kukulu_run_resume`; the next `kukulu_next` runs the shape check again.
+
+**A runner that drops a later system message.** The same check halts a flight when the runner accepts the request but the reply does not carry the code sent in the system message that follows the first user message: the model's chat template dropped it, with no error, so a stage on it would lose the harness's later instructions silently. The halt reason says so and names "When the runner drops a later system message" in `docs/local-runners.md`; the record carries `shape.delivered: false`. Fix the template, then `kukulu_run_resume`; the shape check runs again.
+
+**A stage whose agent keeps returning.** `kukulu_next` counts the offers of one stage in one round: offering the same stage and round again with `docs/PROGRESS.md` unchanged adds one (a stage with a parallel wave counts as one offer, and a `done`, a `halt` or a `restartRequired` result is never counted). The third such offer does not offer the stage and probes no runner: it halts the flight with `the <stage> stage was offered 3 times in round <round> and nothing changed between the offers: its agent returned without finishing. Read the agent's last message in the session, fix the cause (a permission it lacks, a runner that cannot serve it, a model that cannot follow the stage's instructions), then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, counts `stageReoffers`, writes one `stage-stalled` feedback entry and closes the open span, all in the `chore: stage end` commit. A task done or blocked, a plan written or a review submitted changes the file, the stage or the round, so the count starts again. Starting `/kukulu:go-flight` again after a crashed session counts as an offer, and the third in a row with nothing done halts. The limit is `STAGE_OFFER_LIMIT` in `mcp/server.mjs`: 3 offers (⚠️ ASSUMPTION), not configurable.
+
+**A hold before the summary.** With `policies.holdUnclassified: true`, a clean-room flight whose review is approved is held before its summary while any `denied` entry of the chain has no verdict: `kukulu_next` returns `halt` with `held before summarize: <n> denied call(s) have no verdict (entries #<seq>, … and <k> more). Record each one, for example /kukulu:go-flight record verdict: #<seq>: false positive — <note>, then run /kukulu:go-flight again. Set policies.holdUnclassified to false to summarize without them` (at most twenty seqs are listed). The hold is not stored in `state.halted` and needs no `kukulu_run_resume`: recording the verdicts releases it on the next call, and an egress refusal is not a denial.
+
+**A controller that loops.** The fifth identical call in a row of `kukulu_agents_sync` or `kukulu_config_show` (same tool, same arguments, no other tool call between, in one server process) is refused, and so is every one after it, with `<tool> has been called <n> times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed.` With a plan on disk the first refusal also halts the flight: `state.halted` is `the flight controller called <tool> <n> times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`, one `controller-loop` feedback entry is written, `chore: run halted` is committed, and the refusal ends with `The flight has been halted so that the next session starts from a clear state`. Every refusal while a plan is on disk adds one to the `repeatRefusals` counter. `kukulu_status`, `kukulu_verify` and every other tool are never refused for repetition. To continue, call `kukulu_run_resume({ reason })`; being another tool call, it also starts the count again. The limit is `REPEAT_LIMIT` in `mcp/server.mjs`: 5 identical calls (⚠️ ASSUMPTION), not configurable.
+
 **A stream merge conflict.** When a parallel stream's branch conflicts on merge, `kukulu_stream_finish` aborts the merge, keeps the stream's branch and worktree, and halts with the conflicting paths in the reason. Kūkulu cannot guess a merge. See [Parallel streams](#parallel-streams) for the recovery.
 
 ## When something goes wrong
 
 | Symptom | What it means | What to do |
 |---|---|---|
+| A headless session (`claude -p`) ends ten minutes after the controller's last turn, mid-flight | The harness stops a headless stage that long after the controller's last turn unless `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS` is `0`, which means no cap ([headless mode](https://code.claude.com/docs/en/headless), read 2026-11-27) | `kukulu_agents_sync` puts `CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0` into `.claude/settings.local.json`'s `env` (recorded in `.claude/kukulu-permissions.json`; a value you set there is kept, and the result's `settings.env` says `kept: <value>`), and the sandbox sets it in the container. Whether a settings file's `env` reaches a running MCP server is not documented on the pages read, so `kukulu_config_show`'s `session.headlessCeiling` and its note say what this session has: if it is not `0`, export it and start again |
+| `kukulu_next` halts with `the <stage> stage was offered 3 times in round <n> and nothing changed between the offers` | The stage's agent returned three times without a task done, a plan written or a review submitted | Read the agent's last message in the session, fix the cause it names (a permission, a runner, a model), then `kukulu_run_resume({ reason })` |
+| `kukulu_pr_finalize` refuses with `the pull request for <branch> is merged` (or `closed`), `so it is not this flight's` | Two flights on one date reused one branch name (`build/<date>`), and the branch's pull request is the earlier flight's, already merged or closed. `kukulu_run_finish` took it for the flight's own before 0.9.1; it now opens a new draft instead | Call `kukulu_run_finish` again to open a new draft pull request, or push the branch under a new name |
+| A session calls `kukulu_agents_sync` or `kukulu_config_show` again and again and is refused | A controller stuck in a loop: the fifth identical call in a row is refused and, with a plan on disk, halts the flight with `the flight controller called <tool> <n> times in a row without calling kukulu_next or kukulu_run_halt; the session was looping` | Read what the controller was trying to do, fix that, then `kukulu_run_resume({ reason })` and start the flight again |
 | Controller stops immediately with `halt` | Read the `reason`: missing spec, or `halted` in state | Fix the named cause; for a halt other than a round cap, call `kukulu_run_resume`, then re-run |
 | The controller session itself gets blocked from stopping | Should not happen after 0.3.0: the guard only considers a stop it can attribute to the implementer | Check that `hooks/hooks.json`'s `SubagentStop` matcher is intact and that no project override replaced it; otherwise, file a bug |
 | Implementer stops with tasks open mid-task | The guard blocked and the agent still stopped, or the per-task stall cap tripped | Check `kukulu_status`'s `lockCounter` against the effective cap (`guardCap`, else `KUKULU_GUARD_CAP`, else 60); at the cap, something is wedged on one task: read its log and block it by hand |
@@ -131,10 +145,12 @@ To continue once the problem is fixed, call `kukulu_run_resume({ reason: "<what 
 | A wave ran serially though the plan declared streams | Its partition was invalid, its `parallel.setup` failed, or `parallel.maxStreams` is `1` | Read `kukulu_status`'s `waves[].reason` and `.kukulu/feedback.jsonl` for a `stream-partition`, `stream-setup` or `stream-exclusive` entry. That is a planning defect to fix in the next plan; the flight is not stuck |
 | A verify or mutate command ran away (an infinite loop, endless output) | Before 0.4.0 this could hang the reviewer for the whole timeout, leave test processes spinning, or disconnect the MCP server | Nothing, now: the command's whole process group is killed at its timeout or at 64 MiB of output, and the result says `timedOut` or `outputLimitExceeded`. A reviewer who suspects a hanging mutant passes `timeoutMs` to `kukulu_mutate` |
 | A step takes longer than the ten-minute limit on a foreground Bash call | Full benchmarks and heavy suites | Make it a `verify`/`extraVerify` command with its own `timeoutMs`, so it runs through `kukulu_verify`; see [Long tool calls](#long-tool-calls) |
-| A project hook denies a `git commit` whose message only mentions a forbidden word | The hook scans the whole Bash command line, including the quoted message | The implement skill commits with `git commit -F <file>`; Kūkulu's own bookkeeping commits never pass through Bash |
+| A project hook denies a `git commit` whose message only mentions a forbidden word | The hook scans the whole Bash command line, including the quoted message | The implement skill commits with `git commit -F .kukulu-scratch/commit-<ID>.txt`; Kūkulu's own bookkeeping commits never pass through Bash |
 | A subagent's first `kukulu_status` call is denied | The MCP allow rule is missing, or `kukulu_agents_sync` reported `permissions: "failed: ..."` | Run `kukulu_config_show` and check `permissionRule`; if a sync failed, the message names the broken `settings.local.json`. Fix its JSON and re-run |
 
 ## Long tool calls
+
+`kukulu_plan_commit` refuses a plan whose `docs/kukulu.json` has no constraint rules unless `## Decisions` in `docs/PLAN.md` has a line starting `No constraints:` with the reason none of the rules can be a line pattern (a plan already committed is never re-checked). `kukulu_plan_commit({ dryRun: true })` self-tests every rule's fixtures and scans the working tree without committing, so a plan's rules are known to pass before the first `kukulu_verify`.
 
 A `kukulu_verify` or mutate call can run for much longer than a normal tool call. Claude Code aborts a stdio tool call that sends no response and no progress for its idle timeout, set by `CLAUDE_CODE_MCP_TOOL_IDLE_TIMEOUT` (default 1800000 ms, 30 minutes).
 
@@ -177,6 +193,25 @@ A repository usually runs more than one flight. Three things make the second one
 
 `CLAUDE.md` outlives a flight. The planner creates it under 150 lines, but for the next flight it adds or replaces one `## Flight <slug> notes` section and leaves other flights' sections alone, merging only flight-agnostic facts into the shared sections. `/kukulu:pull-feedback` reads `docs/flights/*/feedback.jsonl` as well as the live log, so friction from archived flights is not lost. When a flight halts on a round cap, the halt message names the call that lifts it: `kukulu_flight_options({ …, resume: true })` (see [Halts](#halts)).
 
+## The installed version
+
+The plugin a flight runs is the installed one, read from Claude Code's plugin cache, not the checkout you may have open. `kukulu_status` reports its version, and `METRICS.json`'s `plugin` records the version that ran the flight, so a flight's own file says which behavior it had. Updating is a command of Claude Code's: `claude plugin update <plugin>@<marketplace>` in your shell, for this plugin `claude plugin update kukulu@displacetech` ([discover-plugins](https://code.claude.com/docs/en/discover-plugins), read 2026-11-27; the page says there is no command that updates every plugin at once). The server makes no network request and checks nothing here: nothing tells a running flight that a newer plugin exists.
+
+One real case, with no project named: four flights ran on 0.8.1 twelve days after 0.9.0 was released, so none of 0.9.0's behavior applied to them. Look at `kukulu_status`'s version before a long flight.
+
+## Reviewing an archived flight
+
+After an archive `kukulu_next` reports `done` until `docs/SPEC.md` changes, so there is no stage to run a review again. For a second opinion on a finished tree, delegate to the `kukulu-reviewer` agent in an ordinary session with this prompt, replacing `<slug>`:
+
+```text
+Review the work in this repository against the archived flight docs/flights/<slug>/.
+Read docs/flights/<slug>/SPEC.md and docs/flights/<slug>/PLAN.md as the flight's own
+spec and plan, and review the tree as it stands against them. Write your findings to
+docs/flights/<slug>/REVIEW-independent.md. Do not call kukulu_review_submit.
+```
+
+This changes no state and is not part of the flight's record: the file is a note beside the archive, `kukulu_review_submit` is never called, and no verdict, round or timeline entry is written. Commit the file yourself if you want to keep it. A tool for this would be a new one with its own state, and none exists.
+
 ## Signing
 
 `policies.signing` decides what Kūkulu does about commit signing:
@@ -207,6 +242,8 @@ A policy with `"enforcement": "container+proxy"` is run with `node scripts/sandb
 ## Configuration
 
 `docs/kukulu.json`, written by the planner, read by the MCP:
+
+A command in `verify`, `extraVerify` or `parallel.setup` that needs a plugin script reads the plugin's root from `$KUKULU_PLUGIN_ROOT`, which the server sets for every command it runs (see the environment-variable table below).
 
 ```json
 {
@@ -243,6 +280,10 @@ A policy with `"enforcement": "container+proxy"` is run with `node scripts/sandb
 | `policies.finalize` | `"ready"` | What `kukulu_pr_finalize` does to a fully signed flight's draft pull request: `"ready"` only marks it ready; `"auto"` marks it ready and, unless the flight is breaking, enables auto-merge; `"draft"` leaves it alone |
 | `policies.syncBase` | `true` | `kukulu_run_start` on an existing build branch and a serial `kukulu_task_next` merge the local base branch into the build branch when it has commits the branch lacks (`git merge --no-ff`, committed as `chore: merge <base> into <branch>`; nothing is fetched). A conflict aborts the merge and refuses, naming the files, and never halts; a tracked tree with uncommitted changes skips the sync and says so in `baseSynced`. `false` keeps the 0.7.0 behavior of never merging the base. Streams never sync |
 | `policies.metrics` | `true` | A flight that reaches `done` or `halt` through `kukulu_next` leaves `docs/METRICS.json` (the metrics object of [metrics.md](./metrics.md)) in the `chore: stage end` commit. `false` writes none. A boolean; also settable in the global file and in a profile |
+| `policies.holdUnclassified` | `false` | `true` makes `kukulu_next` hold a clean-room flight before its summary while any denied call has no verdict (see [Halts](#halts) and [cleanroom.md](./cleanroom.md#recording-what-you-did)); it is an owner choice, not an ⚠️ ASSUMPTION. `false` summarizes with unclassified denials, which the attestation then counts. General mode is never held. Like every policy it can be set in the global file and in a profile |
+| `permissions.mode` | absent | Only in the global file (`~/.config/kukulu/config.json`), never in `docs/kukulu.json`, which refuses a `permissions` key: the planner writes that file, and an agent must not grant its own permissions. One of `"default"`, `"acceptEdits"` or `"dontAsk"`: the permission mode a flight asks Claude Code for. `auto` and `bypassPermissions` are refused, because Claude Code does not apply them from a project's local settings: start the session with `--permission-mode` yourself. Absent means none is set |
+| `permissions.allow` | `[]` | Only in the global file. An array of permission rule strings the flight is allowed without asking. A bare `Bash` rule (`Bash`, `Bash(*)`, `Bash(:*)`, `Bash(**)`) is refused: name the commands the flight needs, for example `Bash(npm test *)` |
+| `profiles.<name>.permissions` | absent | Only in the global file. The same object; it replaces the global `permissions` key by key when the profile is active (a profile that sets `allow` only keeps the global `mode`), and allow lists are never merged entry by entry |
 | `policies.mergeMethod` | `"merge"` | The method `kukulu_pr_finalize` passes to `gh pr merge --auto`: `"merge"`, `"squash"` or `"rebase"`. Kūkulu never merges without `--auto` |
 | `prTitle` | derived | A string of 1 to 120 characters on one line: the title of the draft PR `kukulu_run_finish` opens (and the merge commit's subject). Absent, the title is `<flight>: <spec title>` (the first top-level heading of `docs/SPEC.md` without a trailing "Specification"), the spec title alone without a `flight`, or `Build: <branch>` without a heading; no round suffix |
 | `flight` | absent | A slug (`^[a-z0-9][a-z0-9-]{0,39}$`) naming this flight; the default `slug` for `kukulu_flight_archive` |
@@ -267,6 +308,7 @@ Environment variables:
 | `KUKULU_CONFIG` | `~/.config/kukulu/config.json` (or `$XDG_CONFIG_HOME/kukulu/config.json`) | Path to the global routing config |
 | `KUKULU_CLEANROOM_KEY` | `cleanroom.signingKey` | Path of the checkpoint-signing key; wins over the config key |
 | `KUKULU_CLEANROOM_LOG` | `.kukulu/cleanroom/log.jsonl` | Where the clean-room hash chain is written; for tests and the guard's self-test only |
+| `KUKULU_PLUGIN_ROOT` | the running plugin's root | Set by the server in the environment of every command it runs for a project (`verify`, `extraVerify`, `build`, `parallel.setup`, mutation commands), also behind the sandbox. Write `node "$KUKULU_PLUGIN_ROOT/scripts/cleanroom-guard.mjs" --self-test docs/cleanroom.json`, not a path under the plugin cache: that path carries the plugin's version, and a container mounts only the running version, so a versioned path fails there |
 | `KUKULU_PROFILE` | the global file's own `"profile"` key, if any | Which profile in the global file to apply; wins over the file's own choice |
 | `KUKULU_SANDBOX` | unset | The sandbox's container name (`kukulu-<project id>`); set by `scripts/sandbox.mjs` on the server it runs outside the container, never by hand. `kukulu_status` reports it as `sandbox` |
 | `KUKULU_SANDBOX_ENGINE` | unset | `docker` or `podman`: the engine the sandbox uses; set by `scripts/sandbox.mjs`, never by hand |
@@ -356,6 +398,8 @@ esac
 
 A runner in the global file may also carry `activate`, `activateTimeoutMs`, `servedAs` and `tokenEnv`. `activate` defaults to `"none"`; `activateTimeoutMs` defaults to 1800000 ms (30 minutes, ⚠️ ASSUMPTION) and must be below the plugin's MCP tool-call limit of 24 hours; see [routing.md](./routing.md#runners) for what each does.
 
+Inside a sandbox the entry script waits for the launcher's `ready` file before it starts the harness. `GENESIS_WAIT_MS` is that wait: 60000 ms (one minute, ⚠️ ASSUMPTION), exported by `scripts/sandbox-entry.mjs` and not configurable; when it passes with no `ready`, the container exits 1 and starts nothing (see [sandbox.md](./sandbox.md)).
+
 `kukulu_config_show` prints the merged config and the source of every value; run it whenever the resolved model for a role is not what you expected.
 
 ## Parallel streams
@@ -398,7 +442,9 @@ A `build/<date>` branch containing:
 - interleaved `progress:` commits recording each state change with its sha
 - for a plan with parallel streams, one `merge stream <s> (wave <n>)` commit per stream, and `chore: wave <n> runs serially` for any wave that could not run in parallel
 - `review: round N` commits, one per round, each carrying that round's `REVIEW.md` and the fix tasks it queued
-- `docs/HANDOFF.md`, `docs/REVIEW.md` and `docs/SUMMARY.md` at the tip, and `docs/METRICS.json` (or `docs/flights/<slug>/METRICS.json`) when the flight ended or halted and `policies.metrics` is not `false`; `kukulu_pr_finalize` commits it as `chore: flight metrics` before it pushes
+- `docs/HANDOFF.md`, `docs/REVIEW.md` and `docs/SUMMARY.md` at the tip, and `docs/METRICS.json` (or `docs/flights/<slug>/METRICS.json`) when the flight ended or halted and `policies.metrics` is not `false`; `kukulu_pr_finalize` commits it as `chore: flight metrics` before it pushes, and for an archived flight the `kukulu_next` call after the summarizer commits it again as a second `chore: flight metrics` (with the closed summarize span) so the file includes the summarizer
+- on your machine only, never committed, `.kukulu-scratch/` (the implementer's commit messages, `commit-<ID>.txt`, which `git commit -F` reads)
+- on your machine only, never committed, `.claude/kukulu-permissions.json`, the record of the permission rules and `defaultMode` the last `kukulu_agents_sync` wrote into `.claude/settings.local.json`, so a later sync removes only what it wrote
 - on your machine only, never committed, `.kukulu/metrics/` (the usage records and counters; see [metrics.md](./metrics.md))
 - a draft PR, if `gh` was available and `policies.pr` is not `"none"`
 - `chore: finalize flight` or `chore: awaiting signing`, from `kukulu_pr_finalize`, and `chore: archive flight <slug>` when the flight was archived

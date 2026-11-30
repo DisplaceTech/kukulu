@@ -7,9 +7,9 @@ import path from "node:path";
 import { createHash } from "node:crypto";
 import { spawnSync } from "node:child_process";
 import {
-  ROOT, finish, ok, eq, like, isError,
+  ROOT, ONE_RULE, finish, ok, eq, like, isError,
   mkDir, mkFakeGpg, specRepo, plannedRepo, withServer, useLegacyLayout, mkBareRemote, mkFakeGhBin,
-  writeFile, readFile, hasFile, setState, markTasks, git, subject, planDoc, progressDoc,
+  writeFile, readFile, hasFile, setState, markTasks, git, subject, planDoc, progressDoc, DEFAULT_TASKS,
   cleanroomRepo, addPlan, logCall, mkFakeProbe, writeGlobalConfig,
 } from "./harness.mjs";
 import { readEntries } from "../mcp/cleanroom.mjs";
@@ -605,6 +605,21 @@ await withServer(specRepo(), async ({ call }) => {
   });
 }
 
+{
+  const repo = plannedRepo({ config: { flight: "w1" } });
+  setState(repo, { summarized: true, verdict: "APPROVED", reviewed: true, implemented: true, timeline: [{ event: "start", stage: "summarize", round: 0, at: "2026-01-01T00:00:00.000Z" }, { event: "end", stage: "summarize", round: 0, at: "2026-01-01T00:01:00.000Z" }] });
+  git(repo, ["checkout", "-q", "-b", "build/2020-01-01"]);
+  git(repo, ["add", "-A"]);
+  git(repo, ["commit", "-qm", "chore: build summary"]);
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_flight_archive");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const live = readFile(repo, ".kukulu/state.json");
+    const n = await call("kukulu_next");
+    eq(n.stage + "|" + git(repo, ["rev-parse", "HEAD"]) + "|" + (readFile(repo, ".kukulu/state.json") === live), `done|${head}|true`, "kukulu_next after an archive with a closed span moves no HEAD and leaves .kukulu/state.json byte-identical");
+  });
+}
+
 for (const [config, re, label] of [
   [{ flight: "Bad" }, /flight must be a slug/, "flight: Bad"],
   [{ policies: { archive: "yes" } }, /policies\.archive must be a boolean/, "policies.archive: yes"],
@@ -738,7 +753,7 @@ for (const [slug, expectNote, label] of [
   ["v0-7-0", null, "plan_commit has no notes for v0-7-0"],
 ]) {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { flight: slug } });
+  const plan = plannedRepo({ config: { flight: slug, constraints: [ONE_RULE] } });
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
   writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -755,7 +770,7 @@ for (const [slug, expectNote, label] of [
 
 {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { flight: "w1" } });
+  const plan = plannedRepo({ config: { flight: "w1", constraints: [ONE_RULE] } });
   writeFile(repo, "docs/SPEC.md", readFile(repo, "docs/SPEC.md") + "\nVersion: 0.8.1 Status: draft\n");
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
@@ -780,7 +795,7 @@ for (const [slug, expectNote, label] of [
 
 {
   const repo = specRepo();
-  const plan = plannedRepo(); // only for its generated texts
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE] } }); // only for its generated texts
   writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
   writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
   writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -797,7 +812,7 @@ for (const [slug, expectNote, label] of [
 {
   // the branch the plan is committed on must be one run_start accepts
   const copyPlan = (repo) => {
-    const plan = plannedRepo();
+    const plan = plannedRepo({ config: { constraints: [ONE_RULE] } });
     writeFile(repo, "docs/PLAN.md", readFile(plan, "docs/PLAN.md"));
     writeFile(repo, "docs/PROGRESS.md", readFile(plan, "docs/PROGRESS.md"));
     writeFile(repo, "docs/kukulu.json", readFile(plan, "docs/kukulu.json"));
@@ -979,6 +994,334 @@ for (const [label, patch] of [
   });
 }
 
+{
+  const repo = plannedRepo({ config: { permissions: { mode: "dontAsk" } } });
+  const global = path.join(repo, ".kukulu-test-no-global.json");
+  await withServer(repo, async ({ call, rpc }) => {
+    isError(await call("kukulu_status"), new RegExp(`^docs/kukulu\\.json has a 'permissions' key\\. Permissions are the operator's and are read only from the global config \\(${global.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\); remove the key$`), "permissions in docs/kukulu.json is refused with the global path");
+    const e = (await rpc("tools/call", { name: "kukulu_plan_commit", arguments: {} })).result;
+    const problems = (e.structuredContent?.problems ?? []).filter((p) => p.check === "config");
+    ok(problems.length === 1 && /has a 'permissions' key/.test(JSON.stringify(problems[0])), "kukulu_plan_commit lists it as a config problem");
+  });
+}
+
+// ---------------------------------------------------------------- a repeated call halts the flight (P3-04)
+
+{
+  const repo = plannedRepo();
+  const TEXT = (n) => `kukulu_config_show has been called ${n} times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed. The flight has been halted so that the next session starts from a clear state`;
+  const REASON = (n) => `the flight controller called kukulu_config_show ${n} times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`;
+  const counters = () => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+  await withServer(repo, async ({ call }) => {
+    for (let i = 0; i < 4; i++) await call("kukulu_config_show");
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    const fifth = await call("kukulu_config_show");
+    eq(fifth.error, TEXT(5), "with a plan on disk the fifth call is refused with the halt sentence");
+    eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, REASON(5), "...and halts the flight with the loop reason");
+    eq(subject(repo) + "|" + git(repo, ["rev-list", "--count", `${head}..HEAD`]), "chore: run halted|1", "...in one chore: run halted commit");
+    const entries = readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.category === "controller-loop");
+    eq(entries.length + "|" + entries[0].stage + "|" + entries[0].message, `1|controller|${REASON(5)}`, "...writes one controller-loop feedback entry");
+    eq(counters().repeatRefusals, 1, "...and counts repeatRefusals");
+    const after = git(repo, ["rev-parse", "HEAD"]);
+    const sixth = await call("kukulu_config_show");
+    eq(sixth.error, TEXT(6).replace("a clear state", "a clear state"), "a sixth call is refused too");
+    eq(git(repo, ["rev-parse", "HEAD"]) + "|" + counters().repeatRefusals, `${after}|2`, "a sixth call makes no second commit, and counts repeatRefusals once more");
+    const n = await call("kukulu_next");
+    eq(n.stage, "halt", "(setup) the flight is halted");
+    ok(!(await call("kukulu_run_resume", { reason: "stopped looping" })).error, "kukulu_run_resume clears the halt");
+    eq(JSON.parse(readFile(repo, ".kukulu/state.json")).halted, null, "...and the state no longer holds it");
+    for (let i = 0; i < 4; i++) await call("kukulu_config_show");
+    ok(!(await call("kukulu_status")).error && !(await call("kukulu_verify")).error, "kukulu_verify is never refused for repetition");
+  });
+  const verifier = plannedRepo();
+  await withServer(verifier, async ({ call }) => {
+    let refused = 0;
+    for (let i = 0; i < 7; i++) if ((await call("kukulu_verify")).error) refused++;
+    eq(refused, 0, "kukulu_verify is never refused for repetition (seven calls)");
+  });
+  const bare = specRepo();
+  const head = git(bare, ["rev-parse", "HEAD"]);
+  await withServer(bare, async ({ call }) => {
+    for (let i = 0; i < 6; i++) await call("kukulu_config_show");
+    eq(hasFile(bare, ".kukulu/state.json") + "|" + hasFile(bare, ".kukulu/metrics/counters.json") + "|" + git(bare, ["rev-parse", "HEAD"]), `false|false|${head}`, "with no plan on disk nothing is written");
+  });
+}
+
+{
+  const repo = plannedRepo();
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_next");
+    await call("kukulu_next");
+    eq(readFile(repo, ".git/info/exclude").split("\n").filter((l) => l === ".kukulu-scratch/").length, 1, "kukulu_next excludes .kukulu-scratch/ (once)");
+  });
+}
+
+// ---------------------------------------------------------------- commits in kukulu_status and tree.commits (P4-07)
+
+{
+  const repo = plannedRepo();
+  git(repo, ["checkout", "-q", "-b", "build/2020-01-01"]);
+  for (const n of ["one", "two"]) {
+    writeFile(repo, `${n}.txt`, "x\n");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", `add ${n}`]);
+  }
+  await withServer(repo, async ({ call }) => {
+    const count = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+    eq((await call("kukulu_status")).commits + "|" + count, "2|2", "kukulu_status.commits equals git rev-list --count since the merge base");
+    // after a halt: the committed file counts its own commit
+    await call("kukulu_next");
+    setState(repo, { halted: "stopped by hand" });
+    await call("kukulu_next");
+    const metrics = JSON.parse(readFile(repo, "docs/METRICS.json"));
+    const atHead = Number(git(repo, ["rev-list", "--count", `${git(repo, ["merge-base", "main", "HEAD"])}..HEAD`]));
+    eq(subject(repo) + "|" + metrics.tree.commits + "|" + atHead, `chore: stage end|${atHead}|${atHead}`, "after a halt the committed file's tree.commits equals git's count");
+  });
+  const nobase = plannedRepo({ config: { baseBranch: "no-such-branch" } });
+  await withServer(nobase, async ({ call }) => { eq((await call("kukulu_status")).commits, null, "kukulu_status.commits is null without a merge base"); });
+}
+
+// ---------------------------------------------------------------- kukulu_plan_commit dryRun (P4-08)
+
+{
+  const rule = (extra = {}) => ({ id: "no-never-marker", description: "d", paths: ["docs/"], exclude: ["docs/kukulu.json"], pattern: "NEVER-WRITTEN-MARKER", shouldMatch: ["NEVER-WRITTEN-MARKER x"], shouldNotMatch: ["fine"], ...extra });
+  const planOf = (config, { tasks = DEFAULT_TASKS, progress = (t) => t } = {}) => {
+    const repo = specRepo();
+    writeFile(repo, "docs/PLAN.md", planDoc(tasks));
+    writeFile(repo, "docs/PROGRESS.md", progress(progressDoc(tasks)));
+    writeFile(repo, "docs/kukulu.json", typeof config === "string" ? config : JSON.stringify({ verify: ["true"], ...config }));
+    writeFile(repo, "CLAUDE.md", "# rules\n");
+    return repo;
+  };
+  const snapshot = (repo) => ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"].map((f) => readFile(repo, f)).join("\0") + "|" + git(repo, ["rev-parse", "HEAD"]) + "|" + git(repo, ["status", "--porcelain"]);
+  const dry = async (repo, args = { dryRun: true }) => { let r; await withServer(repo, async ({ call }) => { r = await call("kukulu_plan_commit", args); }); return r; };
+
+  {
+    const repo = planOf({ constraints: [rule()] });
+    const before = snapshot(repo);
+    const r = await dry(repo);
+    eq(r.dryRun + "|" + r.ok + "|" + r.problems.length + "|" + r.tasks + "|" + JSON.stringify(r.constraints), 'true|true|0|3|{"ok":true,"total":1,"failing":[]}', "a dry run of a clean plan returns ok");
+    eq(snapshot(repo), before, "...with every file byte-identical, HEAD unmoved and git status unchanged");
+    ok(!hasFile(repo, ".kukulu/state.json") && !hasFile(repo, ".kukulu/metrics/counters.json") && !hasFile(repo, ".kukulu/feedback.jsonl"), "a dry run writes no state, counter or feedback file");
+    const real = await dry(repo, {});
+    ok(Boolean(real.commit) && !("dryRun" in real), "a real call after a dry run commits as before");
+  }
+  {
+    const tasks = [{ id: "P0-01", title: "One", depends: ["P0-02"] }, { id: "P0-02", title: "Two" }];
+    const r = await dry(planOf({ constraints: [rule({ shouldMatch: ["no such line"] })] }, { tasks }));
+    const checks = r.problems.map((p) => p.check);
+    eq(checks.includes("depends") + "|" + r.problems.find((p) => p.check === "constraint")?.id + "|" + r.ok, "true|no-never-marker|false", "a structural problem and a failing fixture are returned together");
+    eq(JSON.stringify(r.constraints), '{"ok":false,"total":1,"failing":["no-never-marker"]}', "...with the failing rule in constraints");
+  }
+  {
+    const r = await dry(planOf({ constraints: [rule({ pattern: "Test build plan", shouldMatch: ["Test build plan"], shouldNotMatch: ["other"], paths: ["docs/"] })] }));
+    const hit = r.problems.find((p) => p.check === "constraint");
+    eq(hit?.message, "docs/PLAN.md:1: # Test build plan", "a scan hit is returned with file and line");
+  }
+  {
+    const waiting = (extra) => planOf({ constraints: [rule({ from: "P0-02", ...extra })] });
+    const quiet = await dry(waiting({ pattern: "Test build plan", shouldMatch: ["Test build plan"], shouldNotMatch: ["other"] }));
+    eq(quiet.constraints.failing.length + "|" + quiet.problems.filter((p) => p.check === "constraint").length, "0|0", "a from rule is inactive: not scanned, so a hit does not fail it");
+    const broken = await dry(waiting({ shouldMatch: ["no such line"] }));
+    eq(JSON.stringify(broken.constraints.failing), '["no-never-marker"]', "...but self-tested: a rule whose fixtures fail is failing");
+  }
+  {
+    const repo = splitPlanRepo();
+    const before = snapshot(repo);
+    const r = await dry(repo, { renumber: true, dryRun: true });
+    eq(JSON.stringify(r.renumbered) + "|" + (snapshot(repo) === before), '{"P1-02a":"P1-03","P1-03":"P1-04"}|true', "renumber with dryRun returns the map and renumbers nothing on disk");
+    const started = splitPlanRepo((t) => t.replace("- [ ] P1-01", "- [x] P1-01"));
+    const s = await dry(started, { renumber: true, dryRun: true });
+    ok(s.problems.some((p) => p.check === "renumber" && /only for a plan no run has touched/.test(p.message)) && s.ok === false, "renumber on a started run is a problem, not a refusal");
+  }
+  {
+    const r = await dry(planOf("{ not json"));
+    eq(r.problems.some((p) => p.check === "config") + "|" + r.constraints, "true|null", "a config that is not valid JSON gives a config problem and constraints null");
+  }
+  await withServer(planOf({ constraints: [rule()] }), async ({ call }) => {
+    isError(await call("kukulu_plan_commit", { dryRun: "yes" }), /^dryRun must be a boolean$/, "dryRun: \"yes\" is refused as not a boolean");
+  });
+}
+
+// ---------------------------------------------------------------- stage prompts name the skill file (P3-06)
+
+{
+  const ROOT_ = ROOT;
+  const sentence = (skill) => new RegExp(`^Run the K\\u016bkulu [a-z]+ stage[^.]*\\. (?:This is [^.]*\\. )?Your instructions are the ${skill} skill, which is already in your context\\. If it is not, read the file (\\S+) with the Read tool; it is a file to read, not a command to run\\.`);
+  const check = (n, skill, label) => {
+    const m = sentence(skill).exec(n.prompt);
+    ok(m !== null && m[1] === path.join(ROOT_, "skills", skill, "SKILL.md") && fs.existsSync(m[1]), `the ${label} prompt names an existing SKILL.md under the plugin root`);
+    ok(/^Run the K\u016bkulu [a-z]+ stage[^.]*\. Your instructions are the /.test(n.prompt) || label === "implement", `...the sentence follows the ${label} prompt's first sentence`);
+    like(n.prompt, /it is a file to read, not a command to run/, `...and the ${label} prompt says it is a file to read, not a command to run`);
+  };
+  await withServer(specRepo(), async ({ call }) => { check(await call("kukulu_next"), "plan-build", "plan"); });
+  await withServer(plannedRepo(), async ({ call }) => { check(await call("kukulu_next"), "implement", "implement"); });
+  const rev = plannedRepo();
+  markTasks(rev, ALL_DONE);
+  setState(rev, { implemented: true });
+  await withServer(rev, async ({ call }) => { check(await call("kukulu_next"), "review-build", "review"); });
+  const sum = plannedRepo();
+  markTasks(sum, ALL_DONE);
+  setState(sum, { implemented: true, reviewed: true, verdict: "APPROVED" });
+  await withServer(sum, async ({ call }) => { check(await call("kukulu_next"), "summarize", "summarize"); });
+}
+
+// ---------------------------------------------------------------- a stage offered again with nothing done (P3-05)
+
+{
+  const stateOf = (repo) => JSON.parse(readFile(repo, ".kukulu/state.json"));
+  const reviewRepo = () => {
+    const repo = plannedRepo();
+    markTasks(repo, ALL_DONE);
+    setState(repo, { implemented: true });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: implemented"]);
+    return repo;
+  };
+  const REASON = (stage, n, round) => `the ${stage} stage was offered ${n} times in round ${round} and nothing changed between the offers: its agent returned without finishing. Read the agent's last message in the session, fix the cause (a permission it lacks, a runner that cannot serve it, a model that cannot follow the stage's instructions), then resume: kukulu_run_resume({ reason: "<what you fixed>" })`;
+  const stalls = (repo) => (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)).filter((e) => e.category === "stage-stalled") : []);
+  const counters = (repo) => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+  {
+    const repo = reviewRepo();
+    await withServer(repo, async ({ call }) => {
+      const first = await call("kukulu_next");
+      const head = git(repo, ["rev-parse", "HEAD"]);
+      const second = await call("kukulu_next");
+      eq(first.stage + "|" + second.stage + "|" + subject(repo) + "|" + stateOf(repo).offer.count, "review|review|chore: stage review|2", "two offers of a review with nothing between them answer");
+      ok(git(repo, ["rev-parse", "HEAD"]) !== head, "...the second as a commit of its own");
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + third.reason, `halt|${REASON("review", 3, 0)}`, "the third halts with the text");
+      eq(third.agent + "|" + third.prompt, "null|null", "...shaped as nextDecision's own halts are");
+      eq(counters(repo).stageReoffers + "|" + stalls(repo).length, "1|1", "...counts stageReoffers and writes one stage-stalled feedback entry");
+      eq(stateOf(repo).halted, REASON("review", 3, 0), "...and state.halted is the reason");
+      eq(subject(repo), "chore: stage end", "...in the chore: stage end commit");
+      ok(!(await call("kukulu_run_resume", { reason: "fixed it" })).error && !("offer" in stateOf(repo)), "kukulu_run_resume clears state.offer with the halt");
+      const again = await call("kukulu_next");
+      eq(again.stage + "|" + stateOf(repo).offer.count, "review|1", "...and the next call offers the stage");
+    });
+  }
+  {
+    // Before the plan there is no docs/kukulu.json to name a base branch, so a plan-stage halt resumes in a repository with no local main.
+    const repo = specRepo();
+    git(repo, ["branch", "-m", "trunk"]);
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + third.reason, `halt|${REASON("plan", 3, 0)}`, "(setup) the plan stage offered three times halts, on a branch that is not main");
+      const resumed = await call("kukulu_run_resume", { reason: "fixed it" });
+      eq(resumed.error + "|" + resumed.resumed + "|" + stateOf(repo).halted, "undefined|true|null", "kukulu_run_resume lifts a plan-stage halt with no docs/kukulu.json and no local main");
+      eq((await call("kukulu_next")).stage, "plan", "...and the next call offers the plan stage again");
+    });
+  }
+  {
+    const repo = plannedRepo();
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      eq(stateOf(repo).offer.count, 2, "(setup) two offers of the implement stage");
+      markTasks(repo, { "P0-01": "x" });
+      await call("kukulu_next");
+      eq(stateOf(repo).offer.count, 1, "a task finished between offers starts the count again");
+      await call("kukulu_next");
+      setState(repo, { round: 1 });
+      const r = await call("kukulu_next");
+      eq(r.stage + "|" + stateOf(repo).offer.count + "|" + stateOf(repo).offer.round, "implement|1|1", "a new round starts the count again");
+    });
+  }
+  {
+    const probe = mkFakeProbe();
+    const cfgPath = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "warm" } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    const repo = plannedRepo();
+    const env = { KUKULU_CONFIG: cfgPath, KUKULU_RUNNER_PROBE: probe.script };
+    await withServer(repo, ({ call }) => call("kukulu_agents_sync"), { env });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      await call("kukulu_next");
+      const calls = probe.calls().length;
+      const third = await call("kukulu_next");
+      eq(third.stage + "|" + probe.calls().length, `halt|${calls}`, "the halt comes before the probe: the fake probe's call log is the same before and after the halting call");
+    }, { env });
+  }
+  {
+    const tasks = [
+      { id: "P0-01", title: "Task P0-01", goal: "do it", files: "`package.json`" },
+      { id: "P1-01", title: "Task P1-01", goal: "do it", files: "`src/api/a.txt`", stream: "api" },
+      { id: "P1-02", title: "Task P1-02", goal: "do it", files: "`src/ui/a.txt`", stream: "ui" },
+    ];
+    const repo = plannedRepo({ tasks });
+    markTasks(repo, { "P0-01": "x" });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: serial task done"]);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq((n.streams ?? []).length + "|" + stateOf(repo).offer.count, "2|1", "a wave counts as one offer");
+    });
+  }
+  {
+    const cfgPath = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"] } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    const repo = plannedRepo();
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(n.restartRequired + "|" + ("offer" in stateOf(repo)), "true|false", "a restartRequired result is not counted");
+    }, { env: { KUKULU_CONFIG: cfgPath } });
+  }
+  {
+    const repo = plannedRepo();
+    markTasks(repo, ALL_DONE);
+    setState(repo, { implemented: true, reviewed: true, verdict: "APPROVED", summarized: true });
+    await withServer(repo, async ({ call }) => {
+      for (let i = 0; i < 4; i++) {
+        const n = await call("kukulu_next");
+        if (n.stage !== "done") throw new Error(`expected done, got ${n.stage}`);
+      }
+      eq(("offer" in stateOf(repo)) + "|" + ("halted" in stateOf(repo) && stateOf(repo).halted), "false|false", "done results are not counted, however many");
+    });
+    const halted = plannedRepo();
+    setState(halted, { halted: "stopped by hand" });
+    await withServer(halted, async ({ call }) => {
+      for (let i = 0; i < 4; i++) await call("kukulu_next");
+      eq("offer" in stateOf(halted), false, "halt results are not counted");
+    });
+  }
+}
+
+// ---------------------------------------------------------------- a plan with no constraint rules is refused (P3-08)
+
+{
+  // the harness's plan already has a "## Decisions" section holding "- none": a test swaps that line or appends another section
+  const planWith = (config, { line = "- none", tail = "" } = {}) => {
+    const repo = specRepo();
+    writeFile(repo, "docs/PLAN.md", planDoc(DEFAULT_TASKS).replace("- none", line) + tail);
+    writeFile(repo, "docs/PROGRESS.md", progressDoc(DEFAULT_TASKS));
+    writeFile(repo, "docs/kukulu.json", JSON.stringify({ verify: ["true"], ...config }));
+    writeFile(repo, "CLAUDE.md", "# rules\n");
+    return repo;
+  };
+  const TEXT = 'docs/kukulu.json has no constraint rules, so kukulu_verify would check nothing mechanically. Write at least one rule from the principles in SPEC section 3. If none of them can be a line pattern, add a line starting "No constraints:" with the reason under ## Decisions in docs/PLAN.md';
+  const refused = async (repo, label) => {
+    const head = git(repo, ["rev-parse", "HEAD"]);
+    await withServer(repo, async ({ rpc }) => {
+      const e = (await rpc("tools/call", { name: "kukulu_plan_commit", arguments: {} })).result;
+      const problem = (e.structuredContent?.problems ?? []).find((p) => p.check === "constraints");
+      eq(Boolean(e.isError) + "|" + problem?.message + "|" + git(repo, ["rev-parse", "HEAD"]), `true|${TEXT}|${head}`, label);
+    });
+  };
+  const accepted = async (repo, label) => {
+    await withServer(repo, async ({ call }) => {
+      const r = await call("kukulu_plan_commit");
+      ok(!r.error && Boolean(r.commit), label + (r.error ? `: ${r.error}` : ""));
+    });
+  };
+  await refused(planWith({}), "a config with no constraints key is refused with the text, and nothing is committed");
+  await refused(planWith({ constraints: [] }), "an empty constraints array is refused");
+  await accepted(planWith({}, { line: "No constraints: this is a documentation-only flight" }), "a No constraints: line under Decisions is accepted");
+  await accepted(planWith({}, { line: "- No constraints: this is a documentation-only flight" }), "a bulleted - No constraints: line is accepted");
+  await refused(planWith({}, { line: "No constraints:   " }), "No constraints: with nothing after the colon is refused");
+  await refused(planWith({}, { tail: "\n## Notes\n\nNo constraints: not here\n" }), "the line outside the Decisions section does not count");
+  await accepted(planWith({ constraints: [ONE_RULE] }), "one rule and no line is accepted");
+}
+
 // ---------------------------------------------------------------- pre-0.6.0 layout and recorded flights (RN-06)
 
 {
@@ -1079,13 +1422,14 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
     const head = git(repo, ["rev-parse", "HEAD"]);
     logCall(repo);
     await call("kukulu_next");
-    eq(git(repo, ["rev-parse", "HEAD"]), head, "a third call in the same stage writes nothing");
+    // The call is the same stage's second offer (P3-05): it writes no timeline record but commits the offer count.
+    eq(git(repo, ["rev-list", "--count", `${head}..HEAD`]) + "|" + subject(repo), "1|chore: stage implement", "a third call in the same stage writes no timeline record, only the offer count in a commit of its own");
     eq(events(timeline()), "start plan, end plan, start implement", "three kukulu_next calls give start, end and start in order in state.timeline");
     eq(events(stageEntries()), "start plan, end plan, start implement", "...and in the chain");
     const starts = stageEntries().filter((e) => e.data.event === "start");
     ok(starts.every((e) => typeof e.data.agent === "string" && typeof e.data.model === "string"), "...with agent and model on each start");
     ok(stageEntries().every((e) => e.role === "controller" && e.stage === e.data.stage && Number.isInteger(e.data.round)), "...the controller's, with the stage and round");
-    eq(git(repo, ["status", "--porcelain"]), "M .kukulu/cleanroom/log.jsonl", "the tree holds nothing after the timeline commits but the hooks' own appends to the log");
+    eq(git(repo, ["status", "--porcelain"]), "", "the tree holds nothing after the commits, the hooks' own appends to the log included");
     const status = await call("kukulu_status");
     eq(JSON.stringify(status.timeline), JSON.stringify(timeline()), "kukulu_status reports the timeline");
     ok(Number.isInteger(status.stageSeconds.plan) && Number.isInteger(status.stageSeconds.implement), "...and whole seconds for each stage");
@@ -1255,7 +1599,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   const repo = specRepo();
   await withServer(repo, async ({ call }) => {
     const p = (await call("kukulu_status")).policies;
-    eq(Object.keys(p).sort().join(",") + "|" + p.finalize, "archive,feedback,finalize,mergeMethod,metrics,pr,push,signing,syncBase|ready", "kukulu_status.policies before a run lists every policy default");
+    eq(Object.keys(p).sort().join(",") + "|" + p.finalize, "archive,feedback,finalize,holdUnclassified,mergeMethod,metrics,pr,push,signing,syncBase|ready", "kukulu_status.policies before a run lists every policy default");
   });
 }
 
@@ -1324,6 +1668,111 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
       const st = await call("kukulu_status");
       eq(st.activateSeconds.spark, 3, "activateSeconds sums ok records per runner (1500 ms twice is 3 s)");
     }, { env });
+  }
+  for (const [activate, label] of [["shape", "a shape runner is warmed before its stage as a warm one is"], ["warm", "a warm runner behaves as on 0.9.0"]]) {
+    const { repo, probe, env } = await warm({ activate });
+    setState(repo, { timeline: [{ event: "start", stage: "plan", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq(probe.calls().filter((c) => c.includes("--warm")).length + "|" + probe.calls()[0][2] + "|" + probe.calls()[0][3] + "|" + events(timelineOf(repo)) + "|" + (n.activation?.served ?? null), "1|--warm|qwen38-27b|start plan, end plan, activate, start implement|qwen38-27b", label);
+    }, { env });
+  }
+  // the shape check (P2-03)
+  const shapeCalls = (probe) => probe.calls().filter((c) => c.includes("--shape")).length;
+  const openPlan = (repo) => setState(repo, { timeline: [{ event: "start", stage: "plan", round: 0, at: "2026-01-01T00:00:00.000Z" }] });
+  const feedbackOf = (repo) => (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []);
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      const rec = timelineOf(repo).find((r) => r.event === "activate");
+      eq(Object.keys(rec.shape).join(",") + "|" + rec.shape.ok + "|" + rec.shape.toolUse + "|" + rec.shape.delivered + "|" + rec.shape.ms + "|" + rec.shape.checkedAgainst, "ok,toolUse,delivered,ms,checkedAgainst|true|true|true|800|Claude Code 2.1.332", "an accepted, delivered shape is recorded on the activate record");
+      eq(JSON.stringify(n.activation.shape), JSON.stringify(rec.shape), "...and on the result's activation");
+      eq(rec.ms, 1500, "the record's ms stays the warm wait");
+      eq(shapeCalls(probe), 1, "(setup) one shape probe so far");
+      const st = await call("kukulu_status");
+      eq(st.activateSeconds.spark, 2, "activateSeconds includes shape.ms (1500 + 800 ms)");
+      await call("kukulu_next");
+      eq(shapeCalls(probe), 1, "the next stage on the same runner and id runs no second shape probe");
+    }, { env });
+    const other = writeGlobalConfig(mkDir(), { runners: { spark: { endpoint: "http://h:1", locality: "local", match: ["spark/"], activate: "shape", servedAs: { "spark/qwen38-27b": "another-id" } } }, roles: { implementer: { model: "spark/qwen38-27b" } } });
+    markTasks(repo, { "P0-01": "x" });
+    await withServer(repo, async ({ call }) => {
+      await call("kukulu_next");
+      eq(shapeCalls(probe), 2, "a different served id runs one");
+    }, { env: { ...env, KUKULU_CONFIG: other } });
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: false, delivered: null, stop: "end_turn", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    const notes = feedbackOf(repo).filter((e) => e.category === "runner-shape");
+    eq(notes.length + "|" + notes[0]?.message, "1|runner spark accepted the harness's request shape for qwen38-27b but its reply held no tool call (stop: end_turn). A stage needs tool calls; run the smoke test in docs/local-runners.md before a long flight.", "toolUse false writes one runner-shape feedback entry with the text");
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "shape" });
+    probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: null, delivered: null, stop: "max_tokens", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    eq(feedbackOf(repo).filter((e) => e.category === "runner-shape").length, 0, "toolUse null writes none");
+  }
+  {
+    const { repo, probe, env } = await warm({ activate: "warm" });
+    openPlan(repo);
+    await withServer(repo, async ({ call }) => { await call("kukulu_next"); }, { env });
+    eq(shapeCalls(probe) + "|" + ("shape" in timelineOf(repo).find((r) => r.event === "activate")), "0|false", "a warm runner never runs the shape probe");
+  }
+  {
+    const tasks = [T("P0-01", ["package.json"]), T("P0-02", ["docs/"]), T("P1-01", ["src/api/a.txt"], { stream: "api" }), T("P1-02", ["src/ui/a.txt"], { stream: "ui" })];
+    const { repo, probe, env } = await warm({ activate: "shape" }, { tasks });
+    markTasks(repo, { "P0-01": "x", "P0-02": "x" });
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "-qm", "chore: serial tasks done"]);
+    await withServer(repo, async ({ call }) => {
+      const n = await call("kukulu_next");
+      eq((n.streams ?? []).length + "|" + shapeCalls(probe), "2|1", "a wave checks once");
+    }, { env });
+  }
+  // the two halts of the shape check (P2-04)
+  {
+    const TOKEN = "SHAPE-TOKEN-MARKER-4c7e";
+    const counts = (repo) => JSON.parse(readFile(repo, ".kukulu/metrics/counters.json"));
+    const REJECT = "HTTP 400: Unable to generate parser for this template. Jinja Exception: System message must be at the beginning.";
+    {
+      const { repo, probe, env } = await warm({ activate: "shape", tokenEnv: "SPARK_TOKEN" });
+      probe.shapeAnswers([{ ok: false, status: 400, ms: 31, error: REJECT }, { ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+      openPlan(repo);
+      await withServer(repo, async ({ call }) => {
+        const n = await call("kukulu_next");
+        eq(n.stage + "|" + n.reason, `halt|runner spark answered a one-token request for qwen38-27b but rejected a request shaped like the harness's (${REJECT}). No stage can run on it as it is served now. See "When the runner rejects the harness's requests" in docs/local-runners.md, fix the runner, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, "a rejected shape halts with the text");
+        const rec = timelineOf(repo).find((r) => r.event === "activate");
+        eq(rec.ok + "|" + JSON.stringify(rec.shape), 'false|{"ok":false,"ms":31}', "...writes an activate record with ok false and shape { ok: false, ms }");
+        eq(counts(repo).activateFailures, 1, "...and counts activateFailures");
+        eq((await call("kukulu_status")).activateSeconds.spark ?? 0, 0, "a failed shape adds nothing to activateSeconds");
+        ok(!(readFile(repo, ".kukulu/state.json") + JSON.stringify(n) + (hasFile(repo, ".kukulu/feedback.jsonl") ? readFile(repo, ".kukulu/feedback.jsonl") : "")).includes(TOKEN), "neither halt's reason, record or feedback holds the token's value (rejected)");
+        eq((await call("kukulu_run_resume", { reason: "template fixed" })).resumed, true, "(setup) the halt is resumed");
+        const again = await call("kukulu_next");
+        eq(again.stage + "|" + shapeCalls(probe), "implement|2", "kukulu_run_resume clears it and the shape probe runs again");
+      }, { env: { ...env, SPARK_TOKEN: TOKEN } });
+    }
+    {
+      const { repo, probe, env } = await warm({ activate: "shape", tokenEnv: "SPARK_TOKEN" });
+      probe.shapeAnswers([{ ok: true, status: 200, ms: 900, reported: "qwen38-27b", toolUse: true, delivered: false, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }, { ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles"] }]);
+      openPlan(repo);
+      await withServer(repo, async ({ call }) => {
+        const n = await call("kukulu_next");
+        eq(n.stage + "|" + n.reason, `halt|runner spark accepted a request shaped like the harness's for qwen38-27b, but the reply did not carry the code sent in a system message after the first user message: the runner's chat template drops such messages. A stage on it would lose the harness's later instructions without an error. See "When the runner drops a later system message" in docs/local-runners.md, fix the template, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`, "an accepted, undelivered shape halts with the text");
+        const rec = timelineOf(repo).find((r) => r.event === "activate");
+        eq(rec.ok + "|" + rec.shape.delivered + "|" + rec.shape.toolUse, "false|false|true", "...and its record carries delivered false");
+        eq(counts(repo).activateFailures, 1, "...counting activateFailures");
+        ok(!(readFile(repo, ".kukulu/state.json") + JSON.stringify(n)).includes(TOKEN), "neither halt's reason, record or feedback holds the token's value (undelivered)");
+        await call("kukulu_run_resume", { reason: "template fixed" });
+        const again = await call("kukulu_next");
+        eq(again.stage + "|" + shapeCalls(probe), "implement|2", "...and after a resume the shape probe runs again");
+      }, { env: { ...env, SPARK_TOKEN: TOKEN } });
+    }
   }
   {
     const { repo, probe, env } = await warm({ tokenEnv: "SPARK_TOKEN" });
@@ -1524,7 +1973,7 @@ const OLD_LAYOUT = /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/;
   await withServer(repo, async ({ call }) => {
     eq((await call("kukulu_status")).counters, null, "kukulu_status.counters is null before anything is counted");
     await call("kukulu_verify");
-    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0 }), "kukulu_status reports the counters");
+    eq(JSON.stringify((await call("kukulu_status")).counters), JSON.stringify({ verifyRuns: 1, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0, stageReoffers: 0 }), "kukulu_status reports the counters");
     await call("kukulu_run_start");
     eq(git(repo, ["status", "--porcelain"]).includes("metrics"), false, "the counters file is not in git status after kukulu_run_start");
   });

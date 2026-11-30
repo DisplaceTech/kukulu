@@ -127,6 +127,10 @@ export function mkFailingGhBin() {
  * copies its `--notes-file` to `release-notes.txt`, fails with `release-fails` on stderr when
  * that exists, else writes `release.json` and prints a URL. Every invocation is appended to
  * `<dir>/calls.log`. Prepend the directory to PATH.
+ *
+ * `pr view --json …` prints `pr.json`, so a test holds the pull request in a given state by writing `pr.json`
+ * with `"state":"OPEN"`, `"MERGED"` or `"CLOSED"` (recorded copies: test/fixtures/gh/pr-merged.json, pr-closed.json);
+ * `pr create` then overwrites it with a new open draft.
  */
 export function mkFakeGhBin() {
   const dir = mkDir("kukulu-gh-");
@@ -254,7 +258,7 @@ printf -- '-----BEGIN PGP SIGNATURE-----\\n\\nZmFrZQ==\\n-----END PGP SIGNATURE-
  * A fake runner probe for the activation tests: a directory holding `probe.mjs`, to be named by
  * `KUKULU_RUNNER_PROBE`. Each run appends its argv as one JSON line to `<dir>/calls.jsonl` and prints the next
  * entry of `<dir>/answers.json` as one line (the last entry repeats), exiting 0 when that entry's `ok` is true and
- * 1 otherwise. Returns `{ script, dir, answers(list), calls() }`; `answers` replaces the list, `calls()` reads the argv lines.
+ * 1 otherwise. A run whose arguments include `--shape` answers from `<dir>/shape.json` instead, with a counter of its own. Returns `{ script, dir, answers(list), shapeAnswers(list), calls() }`; `answers` and `shapeAnswers` replace their lists, `calls()` reads the argv lines.
  */
 export function mkFakeProbe() {
   const dir = mkDir("kukulu-fake-probe-");
@@ -265,9 +269,11 @@ export function mkFakeProbe() {
     'import { fileURLToPath } from "node:url";',
     'const here = path.dirname(fileURLToPath(import.meta.url));',
     'const calls = path.join(here, "calls.jsonl");',
-    'const n = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\\n").filter(Boolean).length : 0;',
+    'const prior = fs.existsSync(calls) ? fs.readFileSync(calls, "utf8").split("\\n").filter(Boolean).map((l) => JSON.parse(l)) : [];',
+    'const shaped = process.argv.includes("--shape");',
+    'const n = prior.filter((c) => c.includes("--shape") === shaped).length;',
     'fs.appendFileSync(calls, JSON.stringify(process.argv.slice(2)) + "\\n");',
-    'const answers = JSON.parse(fs.readFileSync(path.join(here, "answers.json"), "utf8"));',
+    'const answers = JSON.parse(fs.readFileSync(path.join(here, shaped ? "shape.json" : "answers.json"), "utf8"));',
     'const a = answers[Math.min(n, answers.length - 1)];',
     'console.log(JSON.stringify(a));',
     'process.exit(a.ok ? 0 : 1);',
@@ -277,9 +283,12 @@ export function mkFakeProbe() {
     script,
     dir,
     answers: (list) => fs.writeFileSync(path.join(dir, "answers.json"), JSON.stringify(list)),
+    // The answers to runs that carry --shape, with a counter of their own; the last one repeats.
+    shapeAnswers: (list) => fs.writeFileSync(path.join(dir, "shape.json"), JSON.stringify(list)),
     calls: () => (fs.existsSync(path.join(dir, "calls.jsonl")) ? fs.readFileSync(path.join(dir, "calls.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : []),
   };
   probe.answers([{ ok: true, status: 200, ms: 1500, reported: "qwen38-27b" }]);
+  probe.shapeAnswers([{ ok: true, status: 200, ms: 800, reported: "qwen38-27b", toolUse: true, delivered: true, stop: "tool_use", checkedAgainst: "Claude Code 2.1.332", covers: ["roles", "text-items", "delivery"] }]);
   return probe;
 }
 
@@ -312,11 +321,42 @@ case "$1" in
     exit 1 ;;
   run)
     # Record what the runtime directory (mounted at /run/kukulu) holds while the container "runs".
+    RT=""; WD=""; prev=""
     for a in "$@"; do
-      case "$a" in *:/run/kukulu|*:/run/kukulu:ro) a="\${a%%:ro}"; ls "\${a%%:/run/kukulu}" > "$D/runtime-listing.txt" 2>&1 ;; esac
+      case "$a" in *:/run/kukulu|*:/run/kukulu:ro) a="\${a%%:ro}"; RT="\${a%%:/run/kukulu}"; ls "$RT" > "$D/runtime-listing.txt" 2>&1 ;; esac
+      if [ "$prev" = "-w" ]; then WD="$a"; fi
+      prev="$a"
     done
-    if [ -f "$D/run-exit" ]; then exit "$(cat "$D/run-exit")"; fi
-    exit 0 ;;
+    # A container that is up answers inspect from inspect-after-run.json until it exits.
+    if [ -f "$D/inspect-after-run.json" ]; then cp "$D/inspect-after-run.json" "$D/inspect.json"; fi
+    waited() {
+      # wait up to 30 s for the file named by $1 (or for stop); 0 = found, 1 = stopped, 2 = timed out
+      n=0
+      while [ "$n" -lt 300 ]; do
+        if [ -f "$1" ]; then return 0; fi
+        if [ -f "$D/stopped" ]; then return 1; fi
+        sleep 0.1
+        n=$((n + 1))
+      done
+      return 2
+    }
+    finish() {
+      if [ -f "$D/inspect-after-run.json" ]; then rm -f "$D/inspect.json"; fi
+      if [ -f "$D/run-exit" ]; then exit "$(cat "$D/run-exit")"; fi
+      exit 0
+    }
+    if [ -f "$D/run-wait-ready" ]; then
+      waited "$RT/ready"; r=$?
+      if [ "$r" -eq 0 ]; then
+        if [ -f "$WD/.kukulu/cleanroom/log.jsonl" ]; then cp "$WD/.kukulu/cleanroom/log.jsonl" "$D/log-at-ready.jsonl"; else : > "$D/log-at-ready.missing"; fi
+      elif [ "$r" -eq 1 ]; then rm -f "$D/inspect.json"; exit 137
+      else : > "$D/ready-timeout"; rm -f "$D/inspect.json"; exit 1; fi
+    fi
+    if [ -f "$D/run-hold" ]; then
+      waited "$D/release"; r=$?
+      if [ "$r" -eq 1 ]; then rm -f "$D/inspect.json"; exit 137; fi
+    fi
+    finish ;;
   exec)
     if [ -f "$D/exec-output" ]; then cat "$D/exec-output"; exit 0; fi
     shift
@@ -329,7 +369,9 @@ case "$1" in
       esac
     done
     exit 1 ;;
-  stop|rm|volume) exit 0 ;;
+  stop) : > "$D/stopped"; exit 0 ;;
+  volume) if [ -f "$D/volume-rm-error" ]; then cat "$D/volume-rm-error" >&2; exit 1; fi; exit 0 ;;
+  rm) exit 0 ;;
 esac
 exit 1
 `,
@@ -430,6 +472,9 @@ export function specRepo(spec = "# Spec\n") {
   gitIn(repo, ["commit", "-qm", "spec"]);
   return repo;
 }
+
+/** One tiny valid constraint rule, for a test that commits a plan through kukulu_plan_commit, which refuses a plan with none (P3-08). */
+export const ONE_RULE = { id: "no-never-marker", description: "no marker nobody writes", paths: ["docs/"], pattern: "NEVER-WRITTEN-MARKER", shouldMatch: ["NEVER-WRITTEN-MARKER here"], shouldNotMatch: ["fine"] };
 
 /** Write and commit the planner's four deliverables into an existing repo. */
 export function addPlan(repo, { tasks = DEFAULT_TASKS, config = {}, claude = "# rules\n" } = {}) {
@@ -601,7 +646,8 @@ export function buildBundle(dir, opts = {}) {
     repo: { baseBranch: "main", base: "a".repeat(40), head: opts.head ?? "b".repeat(40), branch: "build/test" },
     mode: opts.mode ?? "clean-room",
     enforcement: { level, ...(boundary ? { boundary, egress } : {}) },
-    ...(opts.roles ? { roles: Object.fromEntries(Object.entries(opts.roles).map(([role, r]) => [role, { ...r, ...CR.rolesUsage(entries)[role], assurance: "configuration" }])) } : { roles: null }),
+    ...(opts.roles ? { roles: Object.fromEntries(Object.entries(opts.roles).map(([role, r]) => [role, { ...r, ...CR.rolesUsage(entries, opts.usageRule ?? "sum")[role], assurance: "configuration" }])) } : { roles: null }),
+    ...(opts.usageRule ? { usageRule: opts.usageRule } : {}),
     genesis: entries[0],
     policy: { path: "docs/cleanroom.json", hashes: [policyHash], current: policyHash },
     chain: { entries: entries.length, first: entries[0].hash, tip: entries.at(-1).hash },
@@ -747,6 +793,20 @@ const testKeys = new Map();
 export function testKeyFor(repo) {
   if (!testKeys.has(repo)) testKeys.set(repo, path.join(mkDir("kukulu-key-"), "ed25519.pem"));
   return testKeys.get(repo);
+}
+
+/**
+ * Run `node mcp/server.mjs --genesis` over `repo` and return `{ status, line, stdout, stderr }`, `line` being
+ * the one JSON line it printed. The repo's own temp key and an absent global config, unless `env` says otherwise.
+ */
+export function runGenesis(repo, env = {}) {
+  const r = spawnSync(process.execPath, [SERVER, "--genesis"], {
+    encoding: "utf8",
+    env: { ...process.env, KUKULU_PROJECT_DIR: repo, KUKULU_CLEANROOM_KEY: testKeyFor(repo), KUKULU_CONFIG: path.join(repo, ".kukulu-test-no-global.json"), KUKULU_PROFILE: "", ...env },
+  });
+  let line = null;
+  try { line = JSON.parse(r.stdout.trim()); } catch { line = null; }
+  return { status: r.status, line, stdout: r.stdout, stderr: r.stderr };
 }
 
 export function startServer(repo, { env = {}, server = SERVER } = {}) {

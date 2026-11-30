@@ -8,10 +8,10 @@ import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import {
-  finish, ok, eq, like, isError,
+  finish, ok, eq, like, isError, ROOT, ONE_RULE,
   mkDir, plannedRepo, withServer, readFile, writeFile, hasFile, subject, useLegacyLayout,
   commitTask, markTasks, setState, git, mkBareRemote, mkFailingGhBin, mkFakeGhBin,
-  headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner,
+  headingSpacingProblems, planDoc, progressDoc, DEFAULT_TASKS, specRepo, mkFakeGpg, useFakeSigner, writeGlobalConfig,
 } from "./harness.mjs";
 
 const TODAY = new Date().toISOString().slice(0, 10);
@@ -318,7 +318,7 @@ for (const missing of ["docs/SPEC.md", "docs/PLAN.md", "docs/PROGRESS.md", "docs
     { id: "P0-02", title: "Second", files: "b.txt", depends: ["P0-01"], constraints: "Quote the format as **Depends on:** P0-03 in the docs." },
     { id: "P0-03", title: "Third", files: "c.txt" },
   ];
-  const repo = plannedRepo({ tasks });
+  const repo = plannedRepo({ tasks, config: { constraints: [ONE_RULE] } });
   await withServer(repo, async ({ call }) => {
     const p = await call("kukulu_plan_commit");
     ok(!p.error, "kukulu_plan_commit reports no depends problem for a quoted label");
@@ -459,6 +459,14 @@ for (const missing of ["docs/SPEC.md", "docs/PLAN.md", "docs/PROGRESS.md", "docs
 }
 
 {
+  {
+    const repo = plannedRepo({ config: { verify: ['printf %s "$KUKULU_PLUGIN_ROOT"'] } });
+    await withServer(repo, async ({ call }) => {
+      const v = await call("kukulu_verify");
+      eq(v.results[0].stdoutTail, ROOT, "a verify command sees KUKULU_PLUGIN_ROOT");
+      ok(fs.existsSync(path.join(v.results[0].stdoutTail, "mcp", "server.mjs")), "...and it names a directory that holds mcp/server.mjs");
+    });
+  }
   const repo = plannedRepo({
     config: { verify: ["echo base"], extraVerify: { "src/": ["echo base", "echo extra"], "docs/": ["echo docs"] } },
   });
@@ -969,6 +977,60 @@ for (const heading of ["Widget 1.0 \u2013 Specification", "Widget 1.0: Specifica
   }, noGh);
 }
 
+// A merged or closed pull request on the branch is not this flight's (P4-10, C-10).
+for (const [label, fixture, expectCreate] of [["an open", "pr-draft.json", false], ["a merged", "pr-merged.json", true], ["a closed", "pr-closed.json", true]]) {
+  const repo = plannedRepo();
+  git(repo, ["remote", "add", "origin", mkBareRemote()]);
+  const ghDir = mkFakeGhBin();
+  writeFile(ghDir, "pr.json", fs.readFileSync(path.join(ROOT, "test", "fixtures", "gh", fixture), "utf8").replace("/pull/1", "/pull/9"));
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    await call("kukulu_task_next");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n" });
+    await call("kukulu_task_done", { id: "P0-01", log: "x" });
+    await call("kukulu_task_block", { id: "P0-02", reason: "x / y / z" });
+    await call("kukulu_task_next");
+    writeFile(repo, "docs/HANDOFF.md", "# handoff\n");
+    const r = await call("kukulu_run_finish");
+    const created = readFile(ghDir, "calls.log").split("\n").some((c) => c.startsWith("pr create"));
+    if (expectCreate) {
+      eq(created, true, `${label} pull request on the branch leads to gh pr create`);
+      eq(r.pr, "https://github.invalid/pull/1", "...and the result's pr is the new URL");
+    } else {
+      eq(created, false, "kukulu_run_finish reuses an open pull request: no gh pr create");
+      eq(r.pr, "https://github.invalid/pull/9", "...and reports its URL");
+    }
+  }, { env: { PATH: `${ghDir}:${process.env.PATH}` } });
+}
+
+// A profile's push and pr policies reach the state and are obeyed (P4-12, C-12).
+{
+  const repo = plannedRepo();
+  const origin = mkBareRemote();
+  git(repo, ["remote", "add", "origin", origin]);
+  const ghDir = mkFakeGhBin();
+  const cfgFile = writeGlobalConfig(mkDir("kukulu-profile-"), { profiles: { local: { policies: { push: false, pr: "none" } } } });
+  const env = { PATH: `${ghDir}:${process.env.PATH}`, KUKULU_CONFIG: cfgFile, KUKULU_PROFILE: "local" };
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    const st = JSON.parse(readFile(repo, ".kukulu/state.json"));
+    eq(st.policies.push + "|" + st.policies.pr, "false|none", "a profile's push and pr policies are in state.policies after kukulu_run_start");
+    const status = await call("kukulu_status");
+    eq(status.policies.push + "|" + status.policies.pr, "false|none", "kukulu_status reports them");
+    await call("kukulu_task_next");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n" });
+    await call("kukulu_task_done", { id: "P0-01", log: "x" });
+    await call("kukulu_task_block", { id: "P0-02", reason: "x / y / z" });
+    await call("kukulu_task_block", { id: "P0-03", reason: "x / y / z" });
+    await call("kukulu_task_next");
+    writeFile(repo, "docs/HANDOFF.md", "# handoff\n");
+    const r = await call("kukulu_run_finish");
+    eq(r.push, "skipped: policy", "kukulu_run_finish does not push under them");
+    eq(git(origin, ["branch", "--list"]), "", "...so the origin has no build branch");
+    ok(!hasFile(ghDir, "calls.log") || !/pr create/.test(readFile(ghDir, "calls.log")), "...and opens no pull request");
+  }, { env });
+}
+
 // ---------------------------------------------------------------- run_halt
 
 {
@@ -1155,7 +1217,7 @@ const SSH_ERROR = fs.readFileSync(new URL("./fixtures/signing/ssh-agent-missing-
 /** A repo with an uncommitted plan and an SSH signer that prints the fixture's error and fails. */
 function sshSignerRepo(policy) {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { policies: { signing: policy } } });
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE], policies: { signing: policy } } });
   for (const f of ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"]) writeFile(repo, f, readFile(plan, f));
   const dir = mkDir("kukulu-ssh-");
   const signer = path.join(dir, "fake-ssh-keygen");
@@ -1197,7 +1259,7 @@ function sshSignerRepo(policy) {
 
 {
   const repo = specRepo();
-  const plan = plannedRepo({ config: { policies: { signing: "auto" } } });
+  const plan = plannedRepo({ config: { constraints: [ONE_RULE], policies: { signing: "auto" } } });
   for (const f of ["docs/PLAN.md", "docs/PROGRESS.md", "docs/kukulu.json", "CLAUDE.md"]) writeFile(repo, f, readFile(plan, f));
   useFakeSigner(repo, mkFakeGpg());
   const hook = path.join(repo, ".git", "hooks", "commit-msg");
@@ -1392,6 +1454,29 @@ function rejectCommitsStarting(repo, prefix) {
   await withServer(repo, async ({ call }) => {
     isError(await call("kukulu_run_start"), /pre-0\.6\.0 Foundry layout, which 0\.7\.0 no longer reads/, "run_start refuses the pre-0.6.0 layout");
     ok(!hasFile(repo, ".foundry/implement.lock") && !hasFile(repo, ".kukulu"), "...arming nothing and creating no .kukulu/");
+  });
+}
+
+// ---------------------------------------------------------------- .kukulu-scratch/ for the commit message (P3-07)
+
+{
+  const rule = { id: "no-marker", description: "no marker", paths: ["."], pattern: "SCRATCH-MARKER", shouldMatch: ["SCRATCH-MARKER x"], shouldNotMatch: ["fine"] };
+  const repo = plannedRepo({ config: { constraints: [rule] } });
+  const lines = () => readFile(repo, ".git/info/exclude").split("\n").filter((l) => l === ".kukulu-scratch/").length;
+  await withServer(repo, async ({ call }) => {
+    await call("kukulu_run_start");
+    eq(lines(), 1, "kukulu_run_start adds .kukulu-scratch/ to .git/info/exclude");
+    await call("kukulu_run_start");
+    eq(lines(), 1, "...once: a second call adds no second line");
+    await call("kukulu_task_next");
+    writeFile(repo, ".kukulu-scratch/commit-P0-01.txt", "SCRATCH-MARKER the message\n");
+    commitTask(repo, "P0-01", "Create hello", { "hello.txt": "hi\n", "marker.txt": "SCRATCH-MARKER control\n" });
+    const done = await call("kukulu_task_done", { id: "P0-01", log: "Added hello." });
+    ok(!done.error && done.counts.done === 1, "a file under .kukulu-scratch/ leaves kukulu_task_done's dirty-tree check clean");
+    const v = await call("kukulu_verify");
+    const hit = v.constraints.results.find((r) => r.id === "no-marker");
+    const files = hit.hits.map((h) => h.file);
+    ok(files.includes("marker.txt") && !files.some((f) => f.startsWith(".kukulu-scratch")), "...and is not listed by kukulu_verify's constraint scan (a tracked file with the marker is)");
   });
 }
 

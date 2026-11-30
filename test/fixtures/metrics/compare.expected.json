@@ -11,7 +11,8 @@
       ],
       "plugin": "0.9.0",
       "mode": "general",
-      "specSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      "specSha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "unread": "not recorded"
     },
     "b": {
       "flight": "flight-b",
@@ -23,9 +24,18 @@
       ],
       "plugin": "0.9.0",
       "mode": "clean-room",
-      "specSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      "specSha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+      "unread": "not recorded"
     },
-    "sameSpec": false
+    "sameSpec": false,
+    "rates": {
+      "a": "not recorded",
+      "b": "not recorded"
+    },
+    "sameModel": {
+      "a": null,
+      "b": "spark/qwen38-27b"
+    }
   },
   "sections": {
     "outcome": [
@@ -204,6 +214,18 @@
         "diff": 100
       },
       {
+        "label": "planner cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "planner cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
         "label": "planner output",
         "a": 200,
         "b": 250,
@@ -222,9 +244,45 @@
         "diff": 0.1
       },
       {
+        "label": "planner stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "planner tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "planner toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "planner API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -264,6 +322,18 @@
         "diff": 60000
       },
       {
+        "label": "implementer cache read",
+        "a": 50000,
+        "b": 100000,
+        "diff": 50000
+      },
+      {
+        "label": "implementer cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
         "label": "implementer output",
         "a": 7000,
         "b": 12000,
@@ -282,10 +352,46 @@
         "diff": -1.7
       },
       {
+        "label": "implementer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "implementer tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "implementer toolErrors",
         "a": 9,
         "b": 20,
         "diff": 11
+      },
+      {
+        "label": "implementer API errors",
+        "a": 0,
+        "b": 0,
+        "diff": 0
       },
       {
         "label": "implementer cost",
@@ -324,6 +430,18 @@
         "diff": 8000
       },
       {
+        "label": "reviewer cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "reviewer cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
         "label": "reviewer output",
         "a": 1500,
         "b": 2500,
@@ -342,9 +460,45 @@
         "diff": 1.7
       },
       {
+        "label": "reviewer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "reviewer tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "reviewer toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "reviewer API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -384,6 +538,18 @@
         "diff": null
       },
       {
+        "label": "summarizer cache read",
+        "a": 0,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer cache write",
+        "a": 0,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "summarizer output",
         "a": 400,
         "b": "not recorded",
@@ -402,8 +568,44 @@
         "diff": null
       },
       {
+        "label": "summarizer stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer tool calls",
+        "a": 40,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "summarizer toolErrors",
         "a": 2,
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "summarizer API errors",
+        "a": 0,
         "b": "not recorded",
         "diff": null
       },
@@ -444,6 +646,18 @@
         "diff": 2000
       },
       {
+        "label": "controller cache read",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
+        "label": "controller cache write",
+        "a": 0,
+        "b": 0,
+        "diff": 0
+      },
+      {
         "label": "controller output",
         "a": 800,
         "b": 900,
@@ -462,9 +676,45 @@
         "diff": 0.2
       },
       {
+        "label": "controller stage seconds",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller longest tool wait",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller other",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "controller tool calls",
+        "a": 40,
+        "b": 40,
+        "diff": 0
+      },
+      {
         "label": "controller toolErrors",
         "a": 2,
         "b": 2,
+        "diff": 0
+      },
+      {
+        "label": "controller API errors",
+        "a": 0,
+        "b": 0,
         "diff": 0
       },
       {
@@ -493,6 +743,18 @@
             "summarizer"
           ]
         },
+        "diff": null
+      },
+      {
+        "label": "totals cache read",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "totals cache write",
+        "a": "not recorded",
+        "b": "not recorded",
         "diff": null
       },
       {
@@ -556,6 +818,18 @@
         "diff": 5
       },
       {
+        "label": "mutantsRun",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "mutantsSurvived",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
         "label": "tasksReopened",
         "a": 1,
         "b": 0,
@@ -566,6 +840,18 @@
         "a": 0,
         "b": 0,
         "diff": 0
+      },
+      {
+        "label": "stageReoffers",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
+      },
+      {
+        "label": "repeatRefusals",
+        "a": "not recorded",
+        "b": "not recorded",
+        "diff": null
       }
     ]
   }

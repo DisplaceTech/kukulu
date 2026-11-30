@@ -6,7 +6,7 @@
 
 <p align="center">
   <img src="https://img.shields.io/badge/License-Apache%202.0-blue" alt="Apache License 2.0" />
-  <img src="https://img.shields.io/badge/version-0.9.0-informational" alt="Version 0.9.0" />
+  <img src="https://img.shields.io/badge/version-0.9.1-informational" alt="Version 0.9.1" />
   <img src="https://img.shields.io/badge/Node-%E2%89%A5%2022-339933?logo=nodedotjs&logoColor=white" alt="Node 22 or later" />
   <img src="https://img.shields.io/badge/Claude%20Code-plugin-D97757" alt="Claude Code plugin" />
   <img src="https://img.shields.io/badge/dependencies-none-brightgreen" alt="No dependencies" />
@@ -161,6 +161,21 @@ Plugin skills are namespaced, so the entry point is `/kukulu:go-flight`; the bar
 - **New files.** `docs/METRICS.json` is committed when a flight ends or halts (`policies.metrics` turns it off), and `.kukulu/metrics/` is excluded per clone and never committed.
 - **A new refusal.** A runner's `activateTimeoutMs` at or above the plugin's tool-call limit is refused when the config loads.
 
+## Upgrading to 0.9.1
+
+0.9.1 adds no tool and removes or renames no input field. What changes for someone updating:
+
+- **A sandboxed flight's genesis is entry 1.** `node scripts/sandbox.mjs run` writes it before the harness starts, and nothing is appended or let out before it ([docs/sandbox.md](./docs/sandbox.md)).
+- **Run `kukulu_agents_sync` after updating.** A generated agent file names the served id, not the prefixed model string.
+- **New optional keys.** `activate` accepts `"shape"`, runners accept `effort`, the global file accepts `permissions`, and `policies` accepts `holdUnclassified` ([docs/operations.md](./docs/operations.md#configuration)).
+- **`kukulu_agents_sync` writes more** into `.claude/settings.local.json`: a read rule for the plugin's own directory, the permission rules and mode the global file names, and the headless ceiling variable.
+- **Two loops are stopped.** `kukulu_next` can halt a flight that makes no progress, and two tools refuse a fifth identical call.
+- **`kukulu_plan_commit`** accepts `dryRun` and refuses a plan with no constraint rules and no stated reason.
+- **`kukulu_mutate`'s result** carries a constraint summary in place of the full list.
+- **Three more refusals.** `kukulu_review_submit` refuses a submission that hides surviving mutants (pass `survivorsReviewed: true` once you have read them), `kukulu_pr_finalize` refuses when the branch's pull request is already merged or closed, and `node scripts/sandbox.mjs run` returns 1 when there is no flight to start.
+- **`METRICS.json` gains fields**; `v` stays 1.
+- **A clean-room flight begun on 0.9.0 must be finished or archived first**: the logger and `mcp/cleanroom.mjs` changed, and gate check 3 compares both with the hashes recorded at genesis. General-mode flights are not affected.
+
 ## Per-project use
 
 ```bash
@@ -176,8 +191,8 @@ claude
 
 An unattended implementer that hits a permission prompt sits there until the guard's cap trips, so two kinds of prompt have to be dealt with up front, each in its own way:
 
-- **File edits.** The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which plugin-shipped agents cannot. Once they exist, the implementer's edits never prompt and `--permission-mode acceptEdits` on launch is no longer needed.
-- **MCP tool calls.** A subagent's permission mode does not cover these: a generated agent's `kukulu_status` call is denied under both `acceptEdits` and `bypassPermissions` unless the session carries an allow rule. `kukulu_agents_sync` writes this rule for you into the project's `.claude/settings.local.json`, unless it is already covered there or in the committed `.claude/settings.json`. See [docs/operations.md](./docs/operations.md#running-a-flight) for the exact rule and what its result field means. Put it in `~/.claude/settings.json` yourself instead if you want it to apply to every project rather than one. The `verify` commands in `docs/kukulu.json` run through the MCP rather than the model's Bash tool, so those never prompt at all.
+- **File edits.** The generated `kukulu-<role>` agents carry `permissionMode: acceptEdits`, which plugin-shipped agents cannot. Once they exist, the implementer's edits never prompt and `--permission-mode acceptEdits` on launch is no longer needed. What Claude Code's documentation says (read 2026-11-27, [sub-agents](https://code.claude.com/docs/en/sub-agents), not tried here): in a session in `acceptEdits`, `auto` or `bypassPermissions` the session's mode applies and the agent file's is ignored.
+- **MCP tool calls.** A subagent's permission mode does not cover these: a generated agent's `kukulu_status` call is denied under both `acceptEdits` and `bypassPermissions` unless the session carries an allow rule. `kukulu_agents_sync` writes this rule for you into the project's `.claude/settings.local.json`, unless it is already covered there or in the committed `.claude/settings.json`. See [docs/operations.md](./docs/operations.md#running-a-flight) for the exact rule and what its result field means. Put it in `~/.claude/settings.json` yourself instead if you want it to apply to every project rather than one. The same sync also writes the allow list and permission mode your global config names (`permissions`), and a read rule for the plugin's own directory, recording what it wrote so a later sync removes only that. The `verify` commands in `docs/kukulu.json` run through the MCP rather than the model's Bash tool, so those never prompt at all.
 
 The first run in a project generates the agents. Claude Code hot-reloads later routing edits to that directory within seconds, so only the first sync, and only when a role is routed to a model the `Agent` tool can't name directly, prints `KUKULU: RESTART REQUIRED` and stops. Run the command again in a new session and it continues. Anthropic-routed roles never need a restart. See [docs/routing.md](./docs/routing.md).
 

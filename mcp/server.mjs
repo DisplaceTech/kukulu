@@ -104,7 +104,10 @@ if (envVar("CONTROLLER_SOCKET")) {
 }
 
 // Keep in sync with .claude-plugin/plugin.json and package.json; test/plugin.mjs checks it.
-const VERSION = "0.9.0";
+const VERSION = "0.9.1";
+
+// When this process started: an archive made before it began was closed by an earlier process, so its open summarize span ended when it was archived, not now.
+const PROCESS_STARTED_AT = Date.now();
 
 // ---------------------------------------------------------------- clean-room mode (SPEC D-06)
 
@@ -622,6 +625,8 @@ function ensureLineInFile(file, line) {
 function ensureMetricsExcluded() {
   if (!gitFacts().inRepo) return;
   ensureLineInFile(gitPath("info/exclude"), `${rel(P.metricsDir)}/`);
+  // The implementer's commit message lives here: inside the project, so a session that limits writes to it does not prompt (SPEC U-06).
+  ensureLineInFile(gitPath("info/exclude"), ".kukulu-scratch/");
 }
 
 /**
@@ -862,7 +867,7 @@ function loadConfig() {
 
 const SIGNING_POLICIES = ["auto", "off", "required"];
 const PR_POLICIES = ["draft", "none"];
-const POLICY_KEYS = ["signing", "push", "pr", "feedback", "archive", "finalize", "mergeMethod", "syncBase", "metrics"];
+const POLICY_KEYS = ["signing", "push", "pr", "feedback", "archive", "finalize", "mergeMethod", "syncBase", "metrics", "holdUnclassified"];
 const FINALIZE_POLICIES = ["auto", "ready", "draft"];
 const MERGE_METHODS = ["merge", "squash", "rebase"];
 const FLIGHT_SLUG = /^[a-z0-9][a-z0-9-]{0,39}$/;
@@ -892,6 +897,7 @@ function validatePolicies(policies, where = "docs/kukulu.json", joiner = " ") {
   };
   oneOf("signing", SIGNING_POLICIES);
   bool("push");
+  bool("holdUnclassified");
   oneOf("pr", PR_POLICIES);
   bool("feedback");
   bool("archive");
@@ -1212,6 +1218,9 @@ function mcpTimeoutMs() {
 
 /** The resolved config for parsed `docs/kukulu.json` content; `planIds` (or null to skip the check) are the tasks a `from` may name; `limit` is the plugin's MCP tool-call limit, or null. */
 function cfgFrom(c, planIds, limit = mcpTimeoutMs()) {
+  if (c.permissions !== undefined) {
+    throw new ToolError(`docs/kukulu.json has a 'permissions' key. Permissions are the operator's and are read only from the global config (${globalConfigPath()}); remove the key`);
+  }
   validatePolicies(c.policies);
   if (c.flight !== undefined && (typeof c.flight !== "string" || !FLIGHT_SLUG.test(c.flight))) {
     throw new ToolError(`docs/kukulu.json flight must be a slug matching ${FLIGHT_SLUG} (lowercase letters, digits and -, at most 40 characters)`);
@@ -1279,6 +1288,7 @@ function cfgFrom(c, planIds, limit = mcpTimeoutMs()) {
       mergeMethod: c.policies?.mergeMethod ?? "merge",
       syncBase: c.policies?.syncBase ?? true,
       metrics: c.policies?.metrics ?? true,
+      holdUnclassified: c.policies?.holdUnclassified ?? false,
     },
   };
   if (limit !== null) {
@@ -1312,7 +1322,7 @@ const ROLE_KEYS = ["model", "effort"];
 const EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 const ANTHROPIC_ALIASES = ["fable", "opus", "sonnet", "haiku", "inherit"];
 const PERMISSION_MODES = ["default", "acceptEdits", "auto", "dontAsk", "bypassPermissions", "plan", "manual"];
-const GLOBAL_KEYS = ["roles", "profiles", "profile", "permissionMode", "runners", "policies"];
+const GLOBAL_KEYS = ["roles", "profiles", "profile", "permissionMode", "runners", "policies", "permissions"];
 
 const isAnthropicModel = (m) => ANTHROPIC_ALIASES.includes(m) || m.startsWith("claude-");
 
@@ -1396,6 +1406,7 @@ function validateRolesBlock(roles, where, { allowPolicies = false } = {}) {
   }
   for (const [role, block] of Object.entries(roles)) {
     if (allowPolicies && role === "policies") continue; // a profile's policies are validated by resolvePolicies
+    if (allowPolicies && role === "permissions") continue; // and its permissions by validatePermissions, from resolveRouting
     if (!ROLES.includes(role)) throw new ToolError(`${where} names an unknown role '${role}'`);
     if (typeof block !== "object" || block === null || Array.isArray(block)) {
       throw new ToolError(`${where}.${role} must be an object`);
@@ -1412,7 +1423,7 @@ function validateRolesBlock(roles, where, { allowPolicies = false } = {}) {
   }
 }
 
-const RUNNER_KEYS = ["endpoint", "locality", "match", "identities", "activate", "activateTimeoutMs", "servedAs", "tokenEnv"];
+const RUNNER_KEYS = ["endpoint", "locality", "match", "identities", "activate", "activateTimeoutMs", "servedAs", "tokenEnv", "effort"];
 const TOKEN_ENV = /^[A-Z][A-Z0-9_]*$/;
 const RUNNER_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/;
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
@@ -1484,7 +1495,7 @@ function validateRunners(runners, where, limit = mcpTimeoutMs()) {
           }
         }
       } else if (k === "activate") {
-        if (v !== "none" && v !== "warm") throw new ToolError(`${where}.${name}.activate must be "none" or "warm"`);
+        if (v !== "none" && v !== "warm" && v !== "shape") throw new ToolError(`${where}.${name}.activate must be "none", "warm" or "shape"`);
       } else if (k === "activateTimeoutMs") {
         if (!Number.isInteger(v) || v < 1000) throw new ToolError(`${where}.${name}.activateTimeoutMs must be an integer of at least 1000`);
       } else if (k === "servedAs") {
@@ -1493,14 +1504,16 @@ function validateRunners(runners, where, limit = mcpTimeoutMs()) {
         }
       } else if (k === "tokenEnv") {
         if (typeof v !== "string" || !TOKEN_ENV.test(v)) throw new ToolError(`${where}.${name}.tokenEnv must be an environment variable name such as SPARK_TOKEN`);
+      } else if (k === "effort") {
+        if (!EFFORTS.includes(v)) throw new ToolError(`${where}.${name}.effort must be one of ${EFFORTS.join(", ")}`);
       }
     }
     const act = runnerActivation(block);
-    if (limit !== null && (block.activateTimeoutMs !== undefined || act.activate === "warm") && act.activateTimeoutMs >= limit) {
+    if (limit !== null && (block.activateTimeoutMs !== undefined || act.activate !== "none") && act.activateTimeoutMs >= limit) {
       throw new ToolError(`${where}.${name}.activateTimeoutMs (${act.activateTimeoutMs} ms) is at or above the MCP timeout (${limit} ms from .mcp.json); the client would abort kukulu_next first. Lower it, or raise the timeout`);
     }
-    if (act.activate === "warm" && block.endpoint === undefined) {
-      throw new ToolError(`${where}.${name}.activate is "warm" but the runner has no endpoint to send the request to; add endpoint, or set activate to "none"`);
+    if (act.activate !== "none" && block.endpoint === undefined) {
+      throw new ToolError(`${where}.${name}.activate is "${act.activate}" but the runner has no endpoint to send the request to; add endpoint, or set activate to "none"`);
     }
   }
   return runners;
@@ -1578,17 +1591,45 @@ function resolvePolicies(project = loadConfig() || {}) {
  * project override, per role, per key, tracking where each surviving value
  * came from. Never writes anything; throws on any malformed input.
  */
+const PERMISSION_WRITABLE_MODES = ["default", "acceptEdits", "dontAsk"];
+// A bare Bash rule allows every command: the flight's allow list names commands instead (SPEC U-01).
+const BROAD_BASH_RULES = ["Bash", "Bash(*)", "Bash(:*)", "Bash(**)"];
+
+/** Validate a `permissions` block of the global file or of one profile; `where` names it. Throws, never defaults a bad value away. */
+function validatePermissions(block, where) {
+  if (block === undefined) return;
+  if (typeof block !== "object" || block === null || Array.isArray(block)) throw new ToolError(`${where} must be an object`);
+  for (const k of Object.keys(block)) {
+    if (k !== "mode" && k !== "allow") throw new ToolError(`${where} has an unknown key '${k}'`);
+  }
+  if (block.mode !== undefined) {
+    if (block.mode === "auto" || block.mode === "bypassPermissions") {
+      throw new ToolError(`permissions.mode "${block.mode}" is not written: Claude Code does not apply it from a project's local settings. Start the session with --permission-mode ${block.mode} yourself, or choose default, acceptEdits or dontAsk`);
+    }
+    if (!PERMISSION_WRITABLE_MODES.includes(block.mode)) throw new ToolError(`${where}.mode must be one of ${PERMISSION_WRITABLE_MODES.join(", ")}`);
+  }
+  if (block.allow !== undefined) {
+    if (!Array.isArray(block.allow) || block.allow.some((r) => typeof r !== "string" || r === "" || /[\n\r]/.test(r))) {
+      throw new ToolError(`${where}.allow must be an array of non-empty strings with no newline`);
+    }
+    const i = block.allow.findIndex((r) => BROAD_BASH_RULES.includes(r));
+    if (i >= 0) throw new ToolError(`permissions.allow[${i}] ("${block.allow[i]}") allows every Bash command. Name the commands the flight needs, for example "Bash(npm test *)"`);
+  }
+}
+
 function resolveRouting() {
   const global = loadGlobalConfig();
   validateRolesBlock(global.data.roles, `global config ${global.path} roles`);
   validatePermissionMode(global.data.permissionMode, `global config ${global.path} permissionMode`);
   const runners = validateRunners(global.data.runners, `global config ${global.path} runners`);
+  validatePermissions(global.data.permissions, `global config ${global.path} permissions`);
   if (global.data.profiles !== undefined) {
     if (typeof global.data.profiles !== "object" || global.data.profiles === null || Array.isArray(global.data.profiles)) {
       throw new ToolError(`global config ${global.path} 'profiles' must be an object`);
     }
     for (const [name, block] of Object.entries(global.data.profiles)) {
       validateRolesBlock(block, `global config ${global.path} profiles.${name}`, { allowPolicies: true });
+      validatePermissions(block?.permissions, `global config ${global.path} profiles.${name}.permissions`);
     }
   }
   if (global.data.profile !== undefined && (typeof global.data.profile !== "string" || !global.data.profile)) {
@@ -1641,6 +1682,9 @@ function resolveRouting() {
       throw new ToolError(`global config ${global.path} runners.${run.runner}.match entry '${prefix}' equals the model string '${model}', so no model id is left to ask the runner for; add a servedAs entry`);
     }
     const runnerSource = run.runner === "anthropic" ? "builtin" : run.runner === null ? "none" : "global";
+    // A configured runner's own level replaces the one dropped for its non-Anthropic model (SPEC A-06).
+    const runnerEffort = run.runner && run.runner !== "anthropic" ? runners[run.runner]?.effort : undefined;
+    if (runnerEffort !== undefined) { effort = runnerEffort; effortSource = "runner"; }
     roles[role] = { model, effort, ...run, source: { model: modelSource, effort: effortSource, runner: runnerSource } };
   }
 
@@ -1649,9 +1693,15 @@ function resolveRouting() {
   if (global.data.permissionMode !== undefined) { permissionMode = global.data.permissionMode; permissionModeSource = "global"; }
   if (project.permissionMode !== undefined) { permissionMode = project.permissionMode; permissionModeSource = "project"; }
 
+  // The profile's block replaces the global one key by key; allow lists are never merged entry by entry.
+  const profilePerms = profile !== null ? global.data.profiles?.[profile]?.permissions : undefined;
+  const pick = (key, fallback) => (profilePerms?.[key] !== undefined ? [profilePerms[key], `profile:${profile}`] : global.data.permissions?.[key] !== undefined ? [global.data.permissions[key], "global"] : [fallback, "default"]);
+  const [permMode, permModeSource] = pick("mode", null);
+  const [permAllow, permAllowSource] = pick("allow", []);
   return {
     globalPath: global.path,
     globalPresent: global.present,
+    permissions: { mode: permMode, allow: permAllow, source: { mode: permModeSource, allow: permAllowSource } },
     profile,
     profileSource,
     roles,
@@ -1673,7 +1723,10 @@ function yamlScalar(s) {
 function renderAgentFile(role, resolved, permissionMode) {
   const agent = pluginAgent(role);
   const fm = agent.frontmatter;
-  const lines = ["---", `name: kukulu-${role}`, `description: ${yamlScalar(fm.description)}`, `model: ${resolved.model}`];
+  // A role on a configured runner names the id the runner is asked for, so the warm probe, the shape probe and the stage's
+  // first request all use one id; an Anthropic alias, or a model no runner matches, keeps the string as given (SPEC A-04).
+  const named = resolved.runner && resolved.runner !== "anthropic" && resolved.served ? resolved.served : resolved.model;
+  const lines = ["---", `name: kukulu-${role}`, `description: ${yamlScalar(fm.description)}`, `model: ${named}`];
   if (resolved.effort !== undefined) lines.push(`effort: ${resolved.effort}`);
   lines.push(`permissionMode: ${permissionMode}`);
   if (fm.tools) lines.push(`tools: ${fm.tools}`);
@@ -1753,6 +1806,44 @@ function ensureMcpAllowRule() {
   return "added";
 }
 
+/**
+ * What the session this server runs under will send: the host of its base URL, its model aliases and the notes that follow
+ * from them (SPEC A-05). It reads only the model and base-URL variables, never a token, and never refuses. Behind the
+ * sandbox the server cannot see the harness's environment, so the answer is null there.
+ */
+function sessionInfo(r) {
+  if (envVar("SANDBOX")) return null;
+  let url = null;
+  try {
+    url = process.env.ANTHROPIC_BASE_URL ? new URL(process.env.ANTHROPIC_BASE_URL) : null;
+  } catch {
+    url = null;
+  }
+  const baseUrl = url ? url.host : null;
+  const aliases = { sonnet: process.env.ANTHROPIC_DEFAULT_SONNET_MODEL || null, opus: process.env.ANTHROPIC_DEFAULT_OPUS_MODEL || null, haiku: process.env.ANTHROPIC_DEFAULT_HAIKU_MODEL || null };
+  const notes = [];
+  const elsewhere = url !== null && url.hostname !== "api.anthropic.com";
+  if (elsewhere) {
+    const unmapped = ["sonnet", "opus", "haiku"].filter((a) => aliases[a] === null);
+    if (unmapped.length) {
+      const vars = unmapped.map((a) => `ANTHROPIC_DEFAULT_${a.toUpperCase()}_MODEL`);
+      const list = (xs) => (xs.length === 1 ? xs[0] : `${xs.slice(0, -1).join(", ")} and ${xs.at(-1)}`);
+      notes.push(`this session sends its requests to ${baseUrl}, and the ${list(unmapped)} ${unmapped.length === 1 ? "alias is" : "aliases are"} not mapped (${list(vars)} ${unmapped.length === 1 ? "is" : "are"} unset). The flight controller asks for sonnet; a runner that does not serve it ends the session at once. Set the ${unmapped.length === 1 ? "variable to a model" : "variables to models"} the runner serves`);
+    }
+    for (const role of ROLES) {
+      if (r.roles[role].runner === "anthropic") notes.push(`${role} is routed to ${r.roles[role].model} on the anthropic runner, but this session sends every request to ${baseUrl}`);
+    }
+  }
+  if (r.roles.reviewer.model === r.roles.implementer.model) {
+    notes.push(`the reviewer and the implementer are both ${r.roles.reviewer.model}; general mode allows it, and a review by the implementer's own model has been seen to pass faults an independent check found`);
+  }
+  const headlessCeiling = process.env.CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS || null;
+  if (headlessCeiling !== "0") {
+    notes.push("CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS is not 0 in this session. If it is headless (claude -p), the harness stops a stage ten minutes after the controller's last turn. It is now in .claude/settings.local.json for the next session; for this one, export it and start again");
+  }
+  return { baseUrl, aliases, model: process.env.ANTHROPIC_MODEL || null, headlessCeiling, notes };
+}
+
 function configShow() {
   const r = resolveRouting();
   const generated = agentsOnDisk();
@@ -1782,6 +1873,8 @@ function configShow() {
     archive: cfg().policies.archive,
     policies: resolvePolicies().policies,
     policySources: resolvePolicies().sources,
+    permissions: r.permissions,
+    session: sessionInfo(r),
     table: routingTable(r),
   };
 }
@@ -1800,6 +1893,90 @@ function gitPath(name) {
  * routing, not the project's, and excluding them this way needs no commit
  * on the base branch before a run can start).
  */
+/**
+ * Write what an unattended flight needs into .claude/settings.local.json and remember what this tool wrote in
+ * .claude/kukulu-permissions.json (SPEC U-01): the plugin-root read rule, the configured allow rules and `defaultMode`.
+ * Only what the record says a sync wrote is ever removed or changed; every other key and entry of the file is kept.
+ * Returns `{ allowAdded, allowRemoved, defaultMode, env }`, or null when the settings file is not valid JSON (it is
+ * never overwritten and the record is not touched). The config has been resolved and validated before this runs.
+ */
+function syncSettings(r) {
+  const local = readJsonLenient(P.settingsLocal);
+  if (!local.ok) return null;
+  const recordFile = path.join(path.dirname(P.settingsLocal), "kukulu-permissions.json");
+  let record = { allow: [], defaultMode: null, env: [] };
+  try {
+    const raw = JSON.parse(read(recordFile));
+    if (raw && typeof raw === "object") record = { allow: Array.isArray(raw.allow) ? raw.allow.filter((x) => typeof x === "string") : [], defaultMode: typeof raw.defaultMode === "string" ? raw.defaultMode : null, env: Array.isArray(raw.env) ? raw.env.filter((x) => typeof x === "string") : [] };
+  } catch {
+    // no record, or one that cannot be read: nothing is recorded as ours
+  }
+  const data = { ...local.data };
+  const perms = { ...(data.permissions && typeof data.permissions === "object" && !Array.isArray(data.permissions) ? data.permissions : {}) };
+  const current = Array.isArray(perms.allow) ? [...perms.allow] : [];
+  const desired = [`Read(/${PLUGIN_ROOT}/**)`, ...r.permissions.allow];
+
+  const allowAdded = [];
+  const allowRemoved = [];
+  let allow = current;
+  for (const rule of record.allow) {
+    if (!desired.includes(rule) && allow.includes(rule)) {
+      allow = allow.filter((x) => x !== rule);
+      allowRemoved.push(rule);
+    }
+  }
+  const recordedNow = record.allow.filter((rule) => desired.includes(rule) && allow.includes(rule));
+  for (const rule of desired) {
+    if (allow.includes(rule)) continue;
+    allow = [...allow, rule];
+    allowAdded.push(rule);
+    recordedNow.push(rule);
+  }
+
+  let defaultMode = "unchanged";
+  let recordedMode = record.defaultMode;
+  const fileMode = typeof perms.defaultMode === "string" ? perms.defaultMode : undefined;
+  const oursStill = fileMode !== undefined && fileMode === record.defaultMode;
+  if (record.defaultMode !== null && !oursStill) recordedMode = null; // the operator changed it (or removed it): leave it, forget it
+  if (r.permissions.mode !== null) {
+    if (fileMode === undefined || oursStill) {
+      if (fileMode !== r.permissions.mode) {
+        perms.defaultMode = r.permissions.mode;
+        defaultMode = r.permissions.mode;
+      }
+      recordedMode = r.permissions.mode;
+    }
+  } else if (oursStill) {
+    delete perms.defaultMode;
+    defaultMode = "removed";
+    recordedMode = null;
+  }
+
+  // The harness stops a headless stage ten minutes after the controller's last turn unless this is 0 (SPEC U-02). An
+  // existing value is the operator's and is kept; nothing ever removes the key.
+  const CEILING = "CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS";
+  const envBlock = data.env && typeof data.env === "object" && !Array.isArray(data.env) ? { ...data.env } : {};
+  let envResult = "present";
+  const recordedEnv = [...record.env];
+  if (!(CEILING in envBlock)) {
+    envBlock[CEILING] = "0";
+    envResult = "added";
+    if (!recordedEnv.includes(CEILING)) recordedEnv.push(CEILING);
+  } else if (envBlock[CEILING] !== "0") envResult = `kept: ${envBlock[CEILING]}`;
+
+  const changedAllow = allowAdded.length > 0 || allowRemoved.length > 0;
+  if (changedAllow || defaultMode !== "unchanged" || envResult === "added") {
+    perms.allow = allow;
+    data.permissions = perms;
+    if (envResult === "added") data.env = envBlock;
+    write(P.settingsLocal, `${JSON.stringify(data, null, 2)}\n`);
+  }
+  const next = { allow: recordedNow, defaultMode: recordedMode, env: recordedEnv };
+  const text = `${JSON.stringify(next, null, 2)}\n`;
+  if (!exists(recordFile) ? recordedNow.length > 0 || recordedMode !== null || recordedEnv.length > 0 : read(recordFile) !== text) write(recordFile, text);
+  return { allowAdded, allowRemoved, defaultMode, env: envResult };
+}
+
 function agentsSync() {
   const r = resolveRouting();
   const dirExistedBefore = exists(P.agentsDir);
@@ -1827,6 +2004,7 @@ function agentsSync() {
   const restartRequired = agentsDirCreatedThisProcess && changed.some((role) => agentToolModel(r.roles[role].model) === null);
 
   const permissions = ensureMcpAllowRule();
+  const settings = syncSettings(r);
 
   let excludeResult;
   if (gitFacts().inRepo) {
@@ -1836,7 +2014,8 @@ function agentsSync() {
     // encodes a person's own permission grant, not the project's.
     const addedAgents = ensureLineInFile(gitPath("info/exclude"), ".claude/agents/kukulu-*.md");
     const addedSettings = ensureLineInFile(gitPath("info/exclude"), ".claude/settings.local.json");
-    excludeResult = addedAgents || addedSettings ? "added" : "present";
+    const addedRecord = ensureLineInFile(gitPath("info/exclude"), ".claude/kukulu-permissions.json");
+    excludeResult = addedAgents || addedSettings || addedRecord ? "added" : "present";
   } else {
     excludeResult = "skipped: not a git repository";
   }
@@ -1844,6 +2023,7 @@ function agentsSync() {
   return {
     dir: rel(P.agentsDir),
     permissions,
+    settings,
     globalConfig: r.globalPresent ? r.globalPath : "none",
     globalConfigPath: r.globalPath,
     profile: r.profile,
@@ -1858,6 +2038,7 @@ function agentsSync() {
     unchanged,
     restartRequired,
     exclude: excludeResult,
+    session: sessionInfo(r),
     table: routingTable(r),
   };
 }
@@ -2432,6 +2613,15 @@ function longestCommandTimeoutMs() {
   return all.length ? Math.max(...all.map((c) => c.timeoutMs)) : null;
 }
 
+/** `git rev-list --count <merge-base>..HEAD`, or null outside a repository or without a merge base. */
+function commitsSinceBase(g) {
+  if (!g.inRepo) return null;
+  const mergeBase = git(["merge-base", cfg().baseBranch, "HEAD"], { allowFail: true });
+  if (!mergeBase.ok || !mergeBase.out) return null;
+  const n = git(["rev-list", "--count", `${mergeBase.out}..HEAD`], { allowFail: true });
+  return n.ok ? Number(n.out) : null;
+}
+
 function status() {
   resolveRouting(); // validate the merged routing config; a bad one refuses here too
   const st = loadState();
@@ -2459,6 +2649,8 @@ function status() {
     mcpTimeoutMs: mcpTimeoutMs(),
     review: { mutationFixRounds: cfg().review.mutationFixRounds },
     sandbox: envVar("SANDBOX") ?? null,
+    // The commits since the merge base with the base branch, as git counts them; the summary's merge line takes it as it is.
+    commits: commitsSinceBase(g),
     reviewRoundsInPlan: reviewRoundCount(),
     branch: null,
     started: null,
@@ -2504,7 +2696,7 @@ function status() {
   out.counters = readCounters();
   out.activateSeconds = {};
   for (const r of out.timeline) {
-    if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) out.activateSeconds[r.runner] = (out.activateSeconds[r.runner] ?? 0) + r.ms;
+    if (r.event === "activate" && r.ok === true && typeof r.runner === "string" && Number.isFinite(r.ms)) out.activateSeconds[r.runner] = (out.activateSeconds[r.runner] ?? 0) + r.ms + (Number.isFinite(r.shape?.ms) ? r.shape.ms : 0);
   }
   for (const k of Object.keys(out.activateSeconds)) out.activateSeconds[k] = Math.round(out.activateSeconds[k] / 1000);
   return out;
@@ -2577,6 +2769,45 @@ function baseHealth(st) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Everything nextDecision decides before its genesis step, in one place so `--genesis` and kukulu_next
+ * cannot disagree about whether a genesis is due. `early` is a return that precedes the genesis;
+ * else `due` says whether the policy file exists and the state has no clean-room record yet.
+ */
+function genesisDue(s, st, c, forcedHalt = null) {
+  const early = (stage, reason, why) => ({ early: { stage, reason, why } });
+  if (!s.specPresent) return early("halt", "docs/SPEC.md is missing; nothing to build from", "no-spec");
+  const policyPresent = cleanroomOn(c);
+  const broken = cleanroomModeBreak(st, policyPresent, s.planPresent);
+  if (broken) return early("halt", modeBreakText(broken), "mode-break");
+  if (forcedHalt) return early("halt", forcedHalt, "forced");
+  if (st.halted) return early("halt", st.haltCap || st.halted.includes("kukulu_run_resume") ? st.halted : `${st.halted} — ${RESUME_HINT}`, "halted");
+  if (st.awaitingSigning) {
+    const mb = git(["merge-base", c.baseBranch, "HEAD"], { allowFail: true }).out || "<merge-base>";
+    return early("done", `awaiting signing: ${st.awaitingSigning.unsigned} unsigned commit(s), oldest ${String(st.awaitingSigning.first).slice(0, 7)}. ${nextSteps(mb)}`, "awaiting-signing");
+  }
+  if (st.archived && !s.planPresent && exists(path.join(ROOT, st.archived.dir, "SPEC.md")) && read(P.spec) === read(path.join(ROOT, st.archived.dir, "SPEC.md"))) {
+    return early("done", `flight ${st.archived.slug} is archived in ${st.archived.dir}; edit docs/SPEC.md for the next flight, then run /kukulu:go-flight`, "archived");
+  }
+  if (policyPresent && !st.cleanroom) return { due: true };
+  return { due: false, reason: policyPresent ? null : `no clean-room policy at ${c.cleanroom.policy}; without one the flight runs in general mode and has no genesis` };
+}
+
+/**
+ * The seqs, ascending, of the `denied` entries that have no operator verdict: a `human` entry of kind verdict whose target
+ * starts `#<seq>:` and one of the three classes. It is the rule of `summarizeEntries` and of the verifier's
+ * `verdicts.unclassified`; an egress refusal is not a `denied` entry (SPEC U-08).
+ */
+function unclassifiedDenials(entries) {
+  const denied = entries.filter((e) => e.kind === "denied").map((e) => e.seq);
+  const classified = new Set();
+  for (const e of entries) {
+    const m = e.kind === "human" && e.data?.kind === "verdict" ? /^#(\d+): (prior-art attempt|false positive|offline test)\b/.exec(e.target ?? "") : null;
+    if (m) classified.add(Number(m[1]));
+  }
+  return denied.filter((seq) => !classified.has(seq)).sort((a, b) => a - b);
 }
 
 function nextDecision(forcedHalt = null) {
@@ -2684,21 +2915,10 @@ function nextDecision(forcedHalt = null) {
     };
   };
 
-  if (!s.specPresent) return stage("halt", "docs/SPEC.md is missing; nothing to build from");
-  const policyPresent = cleanroomOn(c);
-  const broken = cleanroomModeBreak(st, policyPresent, s.planPresent);
-  if (broken) return stage("halt", modeBreakText(broken));
-  if (forcedHalt) return stage("halt", forcedHalt);
-  if (st.halted) return stage("halt", st.haltCap || st.halted.includes("kukulu_run_resume") ? st.halted : `${st.halted} — ${RESUME_HINT}`);
-  if (st.awaitingSigning) {
-    const mb = git(["merge-base", c.baseBranch, "HEAD"], { allowFail: true }).out || "<merge-base>";
-    return stage("done", `awaiting signing: ${st.awaitingSigning.unsigned} unsigned commit(s), oldest ${String(st.awaitingSigning.first).slice(0, 7)}. ${nextSteps(mb)}`);
-  }
-  if (st.archived && !s.planPresent && exists(path.join(ROOT, st.archived.dir, "SPEC.md")) && read(P.spec) === read(path.join(ROOT, st.archived.dir, "SPEC.md"))) {
-    return stage("done", `flight ${st.archived.slug} is archived in ${st.archived.dir}; edit docs/SPEC.md for the next flight, then run /kukulu:go-flight`);
-  }
+  const early = genesisDue(s, st, c, forcedHalt);
+  if (early.early) return stage(early.early.stage, early.early.reason);
   // Past the halted, awaiting-signing and archived-done returns: a finished or stopped flight never starts or re-checks its clean-room log (SPEC C-01).
-  if (policyPresent && !st.cleanroom) cleanroomGenesis(c, st);
+  if (early.due) cleanroomGenesis(c, st);
   gateResult = runGate("controller", st);
   if (gateResult && !gateResult.ok) return stage("halt", `clean-room gate failed: ${gateResult.failed.check}: ${gateResult.failed.reason}`);
   if (!s.planPresent || !s.progressPresent || !s.configPresent) {
@@ -2730,7 +2950,18 @@ function nextDecision(forcedHalt = null) {
   if (st.verdict === "CHANGES REQUESTED") {
     return stage("halt", "review requested changes but no fix tasks are open; kukulu_review_submit should have queued them");
   }
-  if (st.verdict === "APPROVED" && !st.summarized) return stage("summarize", "review approved; summary not yet written");
+  if (st.verdict === "APPROVED" && !st.summarized) {
+    // An owner who wants a verdict on every denial holds the flight here; the next call decides again from the chain (SPEC U-08).
+    if (c.policies.holdUnclassified === true && st.cleanroom?.genesis) {
+      const open = unclassifiedDenials(readEntries(cleanroomLogPath()));
+      if (open.length) {
+        const shown = open.slice(0, 20).map((n) => `#${n}`).join(", ");
+        const more = open.length > 20 ? ` and ${open.length - 20} more` : "";
+        return stage("halt", `held before summarize: ${open.length} denied call(s) have no verdict (entries ${shown}${more}). Record each one, for example /kukulu:go-flight record verdict: #${open[0]}: false positive — <note>, then run /kukulu:go-flight again. Set policies.holdUnclassified to false to summarize without them`);
+      }
+    }
+    return stage("summarize", "review approved; summary not yet written");
+  }
   if (st.summarized) {
     const reviews = reviewCount(st);
     return stage("done", `flight complete after ${reviews} review${reviews === 1 ? "" : "s"} (${st.round} fix round${st.round === 1 ? "" : "s"}); branch ${s.branch} is ready for a human to merge`);
@@ -2738,18 +2969,21 @@ function nextDecision(forcedHalt = null) {
   return stage("halt", "unrecognised state; run kukulu_status");
 }
 
+/** The sentence that names a stage's skill file by absolute path: a skill that is not in the agent's context is a file to read, not a command (SPEC U-05). */
+const skillSentence = (skill) => `Your instructions are the ${skill} skill, which is already in your context. If it is not, read the file ${path.join(PLUGIN_ROOT, "skills", skill, "SKILL.md")} with the Read tool; it is a file to read, not a command to run.`;
+
 const PROMPTS = {
   plan: () =>
-    "Run the Kūkulu plan stage for this repository. Read docs/SPEC.md and everything else in docs/ in full, then produce docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md exactly as your plan-build instructions specify, commit them, and report. Do not write implementation code.",
+    `Run the Kūkulu plan stage for this repository. ${skillSentence("plan-build")} Read docs/SPEC.md and everything else in docs/ in full, then produce docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md exactly as your plan-build instructions specify, commit them, and report. Do not write implementation code.`,
   implement: (round, s, policies) =>
-    `Run the Kūkulu implement stage. ${round === 0 ? "This is the initial build." : `This is review-fix round ${round}; the open tasks are R${round}-* fix tasks queued by the reviewer.`} Call kukulu_run_start, then loop on kukulu_task_next until it reports done, then write docs/HANDOFF.md and call kukulu_run_finish. You are unattended; never ask a question and never stop with open tasks. ${s.counts ? `${s.counts.open} task(s) are open.` : ""} ${policies}`,
+    `Run the Kūkulu implement stage. ${skillSentence("implement")} ${round === 0 ? "This is the initial build." : `This is review-fix round ${round}; the open tasks are R${round}-* fix tasks queued by the reviewer.`} Call kukulu_run_start, then loop on kukulu_task_next until it reports done, then write docs/HANDOFF.md and call kukulu_run_finish. You are unattended; never ask a question and never stop with open tasks. ${s.counts ? `${s.counts.open} task(s) are open.` : ""} ${policies}`,
   // Not a stage of its own: one entry of `streams` in an implement result.
   implementStream: (stream, wave, policies) =>
-    `Run the Kūkulu implement stage for stream \`${stream}\` of wave ${wave}. Call kukulu_run_start with stream: "${stream}", and work only inside the cwd it returns: every file you read, edit or commit is under it. Pass stream: "${stream}" to every kukulu_task_next, kukulu_task_done, kukulu_task_block and kukulu_verify call. Loop on kukulu_task_next until it reports done, then call kukulu_stream_finish with stream: "${stream}". Do not write docs/HANDOFF.md and do not call kukulu_run_finish: another stage does. You are unattended; never ask a question and never stop with open tasks in your stream. ${policies}`,
+    `Run the Kūkulu implement stage for stream \`${stream}\` of wave ${wave}. ${skillSentence("implement")} Call kukulu_run_start with stream: "${stream}", and work only inside the cwd it returns: every file you read, edit or commit is under it. Pass stream: "${stream}" to every kukulu_task_next, kukulu_task_done, kukulu_task_block and kukulu_verify call. Loop on kukulu_task_next until it reports done, then call kukulu_stream_finish with stream: "${stream}". Do not write docs/HANDOFF.md and do not call kukulu_run_finish: another stage does. You are unattended; never ask a question and never stop with open tasks in your stream. ${policies}`,
   review: (round, s, policies, reviewRound) =>
-    `Run the Kūkulu review stage. This review is round ${reviewRound}; write \`Round: ${reviewRound}\` on the second line of docs/REVIEW.md, and use \`R${reviewRound}-<nn>\` when a fix task's dependsOn must reference another fix task in the same submission. Review the whole build branch against docs/SPEC.md and docs/PLAN.md as your review-build instructions specify, write docs/REVIEW.md, and call kukulu_review_submit exactly once with your verdict. Do not fix code yourself. ${policies}`,
+    `Run the Kūkulu review stage. ${skillSentence("review-build")} This review is round ${reviewRound}; write \`Round: ${reviewRound}\` on the second line of docs/REVIEW.md, and use \`R${reviewRound}-<nn>\` when a fix task's dependsOn must reference another fix task in the same submission. Review the whole build branch against docs/SPEC.md and docs/PLAN.md as your review-build instructions specify, write docs/REVIEW.md, and call kukulu_review_submit exactly once with your verdict. Do not fix code yourself. ${policies}`,
   summarize: (round, s, policies) =>
-    `Run the Kūkulu summarize stage. The review is APPROVED. Compose docs/SUMMARY.md as your summarize instructions specify and pass its full text as \`content\` to kukulu_summary_commit, which writes and commits it; do not write the file yourself. After that, archive if kukulu_summary_commit reports archive: true, and end with kukulu_pr_finalize; never pass resign. Do not merge. ${policies}`,
+    `Run the Kūkulu summarize stage. ${skillSentence("summarize")} The review is APPROVED. Compose docs/SUMMARY.md as your summarize instructions specify and pass its full text as \`content\` to kukulu_summary_commit, which writes and commits it; do not write the file yourself. After that, archive if kukulu_summary_commit reports archive: true, and end with kukulu_pr_finalize; never pass resign. Do not merge. ${policies}`,
 };
 
 /**
@@ -3348,11 +3582,13 @@ function runShell(cmd, timeoutMs, cwd = ROOT, { inside = true } = {}) {
   // (the supervisor outside can only kill the engine's client, not the process in the container).
   const inContainer = inside && envVar("SANDBOX");
   const wrapped = inContainer
-    ? `${envVar("SANDBOX_ENGINE") || "docker"} exec -w ${shellQuote(cwd)} ${envVar("SANDBOX")} timeout -k 5 ${Math.ceil(timeoutMs / 1000)} sh -c ${shellQuote(cmd)}`
+    ? `${envVar("SANDBOX_ENGINE") || "docker"} exec -e KUKULU_PLUGIN_ROOT=${shellQuote(PLUGIN_ROOT)} -w ${shellQuote(cwd)} ${envVar("SANDBOX")} timeout -k 5 ${Math.ceil(timeoutMs / 1000)} sh -c ${shellQuote(cmd)}`
     : cmd;
   const spec = { cmd: wrapped, cwd, timeoutMs, maxOutputBytes: OUTPUT_LIMIT_BYTES, keepBytes: TAIL_CHARS * 8 };
   const r = spawnSync(process.execPath, [RUNNER, JSON.stringify(spec)], {
     encoding: "utf8",
+    // A project's commands name plugin scripts through this, never through the versioned cache path (SPEC S-05).
+    env: { ...process.env, KUKULU_PLUGIN_ROOT: PLUGIN_ROOT },
     timeout: timeoutMs + RUNNER_BACKSTOP_MS,
     maxBuffer: 4 * 1024 * 1024,
   });
@@ -3453,9 +3689,10 @@ function refuseProgressText(field, text, tool) {
  * before its commit (F-26 of the 2026-09-30 cleanflate feedback). Ignored
  * files never are. Line-based only; no multi-line patterns.
  */
-function checkConstraints(constraints, cwd = ROOT, ignore = []) {
+function checkConstraints(constraints, cwd = ROOT, ignore = [], progressOverride = undefined) {
   const skip = new Set(ignore);
-  const progress = exists(P.progress) ? parseProgress() : null;
+  // A dry run of the plan activates `from` from the candidate PROGRESS.md it was given; every other caller reads the file.
+  const progress = progressOverride !== undefined ? progressOverride : exists(P.progress) ? parseProgress() : null;
   const testLine = constraintTests;
   const results = constraints.map((c) => {
     const failure = constraintFixtureFailure(c);
@@ -3789,6 +4026,7 @@ function mutate({ file, find, replace, commands, timeoutMs, targeted, filter, co
       verdict = `inconclusive: ${failedCommands[stillFailing]} also fails without the mutation`;
     }
   }
+  const countersNote = countMutant(!killed && !inconclusive);
   return {
     file: relPath,
     killed,
@@ -3797,11 +4035,13 @@ function mutate({ file, find, replace, commands, timeoutMs, targeted, filter, co
     failedCommands,
     ...(confirm ? { confirm } : {}),
     results,
-    constraints: scan,
+    // A summary: the full scan decided the kill above, and kukulu_verify has the whole list.
+    constraints: { ok: scan.ok, total: scan.results.length, failing: scan.results.filter((r) => !r.ok).map((r) => r.id) },
     restored: residue.restored,
     restoredChanges: residue.restoredChanges,
     removed: residue.removed,
     recoveredMutation: recovered,
+    ...(countersNote ? { countersNote } : {}),
   };
 }
 
@@ -3853,8 +4093,8 @@ function runFinish() {
     if (st.policies.pr === "none") {
       pr_url = "skipped: policy";
     } else if (spawnSync("gh", ["--version"], { encoding: "utf8" }).status === 0) {
-      const existing = spawnSync("gh", ["pr", "view", "--json", "url", "-q", ".url"], { cwd: ROOT, encoding: "utf8" });
-      if (existing.status === 0 && existing.stdout.trim()) pr_url = existing.stdout.trim();
+      const existing = openPrFor();
+      if (existing.url) pr_url = existing.url;
       else {
         title = prTitleFor(c, g.branch);
         // --base, always: without it gh targets the repository's default
@@ -3902,7 +4142,11 @@ function archivedFlightDir(live) {
   return live.archived && !exists(P.config) && !(Array.isArray(live.timeline) && live.timeline.length) ? path.join(ROOT, live.archived.dir) : null;
 }
 
-function metricsInputs() {
+/**
+ * The inputs of buildMetrics from what is on disk. `committing` says the metrics are about to be committed in a new commit,
+ * which git will count: `git.commits` is then one higher than the count at HEAD (SPEC C-06).
+ */
+function metricsInputs({ committing = false } = {}) {
   const live = loadState();
   const home = archivedFlightDir(live);
   const where = (liveFile, name) => (home ? path.join(home, name) : liveFile);
@@ -3959,11 +4203,11 @@ function metricsInputs() {
     if (mergeBase.ok && mergeBase.out) {
       const n = git(["rev-list", "--count", `${mergeBase.out}..HEAD`], { allowFail: true });
       const stat = git(["diff", "--shortstat", `${mergeBase.out}..HEAD`], { allowFail: true });
-      git_ = { mergeBase: mergeBase.out, commits: n.ok ? Number(n.out) : null, shortstat: stat.ok ? stat.out : null };
+      git_ = { mergeBase: mergeBase.out, commits: n.ok ? Number(n.out) + (committing ? 1 : 0) : null, shortstat: stat.ok ? stat.out : null };
     }
   }
   // A clean-room flight's usage comes only from the signed chain, never from usage.jsonl (SPEC B-05).
-  let usage = { source: "usage.jsonl", chainHead: null, records: parsed(P.usage) };
+  let usage = { source: "usage.jsonl", chainHead: null, records: parsed(P.usage), unparsed: lines(P.usage).length - parsed(P.usage).length };
   let genesis = null;
   if (state.cleanroom?.genesis) {
     genesis = { mode: "clean-room", enforcement: null };
@@ -4332,7 +4576,7 @@ function attest({ evidence } = {}) {
     egress[e.target] ??= { allowed: 0, denied: 0 };
     egress[e.target][e.decision === "allowed" ? "allowed" : "denied"] += 1;
   }
-  const usageByRole = rolesUsage(entries);
+  const usageByRole = rolesUsage(entries, "last-stop");
   const manifest = {
     version: 1,
     flight: cc.flight ?? gitFacts().branch,
@@ -4354,6 +4598,7 @@ function attest({ evidence } = {}) {
     genesis,
     // A flight that began on 0.7.x has no roles in its genesis. "configuration" is the weakest assurance: the roles are what the routing said; "egress" means the proxy also saw the traffic to the runner.
     roles: genesis.data?.roles ? Object.fromEntries(ROLES.map((role) => [role, { ...genesis.data.roles[role], ...usageByRole[role], assurance: level === "container+proxy" ? "egress" : "configuration" }])) : null,
+    usageRule: "last-stop",
     policy: { path: cc.cleanroom.policy, hashes: policyHashes, current: policyHash(policyBytes) },
     chain: { entries: entries.length, first: entries[0].hash, tip: entries[entries.length - 1].hash },
     checkpoints: checkpoints.map((e) => ({ seq: e.seq, event: e.data.event, git: e.data.git, signature: e.data.signature, ok: verifyCheckpoint(e, key.publicKey) })),
@@ -4515,7 +4760,8 @@ function runResume({ reason } = {}) {
     throw new ToolError(`stream worktree ${open.map((n) => rel(streamDir(n))).join(", ")} still exists; merge or remove it (git worktree remove --force <dir>), then call kukulu_run_resume again`);
   }
   const c = cfg();
-  if (!git(["rev-parse", "--verify", "--quiet", `refs/heads/${c.baseBranch}`], { allowFail: true }).ok) {
+  // Before the plan there is no docs/kukulu.json, so baseBranch is only a default nobody chose: a plan-stage halt resumes without it.
+  if (exists(P.config) && !git(["rev-parse", "--verify", "--quiet", `refs/heads/${c.baseBranch}`], { allowFail: true }).ok) {
     throw new ToolError(`baseBranch '${c.baseBranch}' does not exist as a local branch; create it or fix baseBranch in docs/kukulu.json, then call kukulu_run_resume again`);
   }
   if (st.haltStream) {
@@ -4530,6 +4776,7 @@ function runResume({ reason } = {}) {
   const previousHalt = st.halted;
   st.halted = null;
   delete st.haltStream;
+  delete st.offer;
   const crPaths = cleanroomPaths(st);
   const commit = withRollback([P.state, P.feedback, ...crPaths], () => {
     saveState(st);
@@ -4568,7 +4815,8 @@ function ordinal(n) {
   return `${n}${{ 1: "st", 2: "nd", 3: "rd" }[n % 10] || "th"}`;
 }
 
-function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
+function reviewSubmit({ verdict, tasks = [], unblock = [], survivorsReviewed } = {}) {
+  if (survivorsReviewed !== undefined && typeof survivorsReviewed !== "boolean") throw new ToolError("survivorsReviewed must be a boolean");
   requireGate("review");
   // A crashed kukulu_mutate must not leave a mutated file under review.
   const recovered = recoverMutation();
@@ -4593,6 +4841,7 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
   if (verdict === "APPROVED") {
     if (tasks.length || unblock.length) throw new ToolError("an APPROVED verdict cannot carry fix tasks or unblocks");
     st.reviewed = true; st.verdict = "APPROVED";
+    delete st.review;
     st.rounds = [...st.rounds, { round: N, fixTasks: 0, unblocked: 0, verdict: "APPROVED", sources: { review: 0, mutation: 0, blocked: 0 }, at: new Date().toISOString() }];
     const crPaths = cleanroomPaths(st);
     const sha = withRollback([P.review, P.state, ...crPaths], () => {
@@ -4616,6 +4865,11 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
     throw new ToolError(
       `round ${N} is past review.mutationFixRounds=${c.review.mutationFixRounds}: a surviving mutant is advisory now. Put it under \`## Notes\` in REVIEW.md (the summarizer carries it) and resubmit; if the survivor shows a SPEC requirement is untested, resubmit it as source "review" naming that requirement.`,
     );
+  }
+  // A survivor the reviewer saw must be named: a submission whose review had surviving mutants and no task sourced
+  // "mutation" hides them, unless the reviewer says none of its tasks comes from one. The server never relabels a source.
+  if (N <= c.review.mutationFixRounds && st.review?.round === N && st.review.mutantsSurvived > 0 && survivorsReviewed !== true && !tasks.some((t) => t.source === "mutation")) {
+    throw new ToolError(`${st.review.mutantsSurvived} mutant(s) survived in this review and no fix task has source "mutation". A task written because a mutant survived has source "mutation", whatever else you also found by reading. Correct the sources and resubmit; if none of your tasks comes from a survivor, resubmit with survivorsReviewed: true`);
   }
   const sources = Object.fromEntries(FIX_SOURCES.map((x) => [x, tasks.filter((t) => t.source === x).length]));
   const ids = tasks.map((_, i) => `R${N}-${String(i + 1).padStart(2, "0")}`);
@@ -4665,6 +4919,7 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
     const trail = st.rounds.filter((r) => r.verdict === "CHANGES REQUESTED").map((r) => r.fixTasks + r.unblocked).join(" → ");
 
     st.round = N; st.implemented = false; st.reviewed = true; st.verdict = "CHANGES REQUESTED";
+    delete st.review;
     if (N > c.maxRoundsHard) {
       st.halted = `review round ${N} exceeds the hard cap maxRoundsHard=${c.maxRoundsHard} (findings per round: ${trail}); a human must decide whether to continue: call kukulu_flight_options({ maxRoundsHard: ${N}, resume: true })`;
       st.haltCap = { cap: "maxRoundsHard", round: N };
@@ -4682,6 +4937,23 @@ function reviewSubmit({ verdict, tasks = [], unblock = [] }) {
   // pr.tasks, so counts(pr.tasks) would describe the file as it was before
   // this call queued its own fix tasks (F-03 of the 2026-09-23 flight feedback).
   return { verdict, round: N, fixTasks: ids, unblocked, reopenedDependents: reopened, commit: sha, halted: st.halted, counts: counts(parseProgress().tasks), push, ...recoveredField };
+}
+
+/**
+ * The branch's pull request as GitHub reports it: `state` is OPEN, MERGED, CLOSED, or null when gh reports none or fails.
+ * `url` is set only for an open one, because a merged or closed pull request belongs to an earlier flight that used the same
+ * branch name (SPEC C-10).
+ */
+function openPrFor() {
+  const view = spawnSync("gh", ["pr", "view", "--json", "url,state"], { cwd: ROOT, encoding: "utf8", timeout: CHECKS_TIMEOUT_MS });
+  if (view.error || view.status !== 0) return { url: null, state: null };
+  try {
+    const j = JSON.parse(view.stdout);
+    const state = typeof j.state === "string" ? j.state.toUpperCase() : null;
+    return { url: state === "OPEN" && typeof j.url === "string" && j.url ? j.url : null, state };
+  } catch {
+    return { url: null, state: null };
+  }
 }
 
 /**
@@ -4829,7 +5101,7 @@ function summaryCommit({ content } = {}) {
  * the last record when it is a `start`. A new stage closes it and opens another; `done` and `halt` close it;
  * the same stage and round again writes nothing.
  */
-function recordTimeline(res, activation = null, afterReset = () => {}) {
+function recordTimeline(res, activation = null, afterReset = () => {}, extras = {}) {
   const st = loadState();
   const timeline = Array.isArray(st.timeline) ? st.timeline : [];
   // An activate record is not a span edge: the open span is the last start or end.
@@ -4848,7 +5120,7 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
   } else if (activation) {
     records.push(activationRecord(activation));
   }
-  if (!records.length) return res;
+  if (!records.length && !extras.offer && !extras.halt) return res;
   // A flight's first record starts its metrics afresh: the directory holds one flight's usage, never two.
   if (!timeline.length) {
     try {
@@ -4872,6 +5144,13 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
     withRollback(paths, () => {
     st.timeline = [...timeline, ...records];
     noteHarness(st);
+    // The stage offered again with nothing done: count the offer, or halt before the stage's runner is probed (SPEC U-04).
+    if (extras.offer) st.offer = extras.offer;
+    if (extras.halt) {
+      st.halted = res.reason;
+      delete st.haltCap;
+      if (cfg().policies.feedback) appendFeedback("controller", res.reason, "stage-stalled", "auto");
+    }
     // A runner that did not serve its model halts the flight: not a round-cap halt, so kukulu_run_resume clears it.
     if (activation?.error) {
       st.halted = res.reason;
@@ -4884,6 +5163,9 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
       const normal = (m) => normalizeModel(m);
       if (activation.reported !== null && normal(activation.reported) !== normal(activation.served)) {
         appendFeedback("controller", `runner ${activation.runner} answered as ${activation.reported} when asked for ${activation.served} (stage ${activation.stage}, round ${activation.round}); the chain keeps both`, "runner-drift", "auto");
+      }
+      if (activation.shape?.toolUse === false) {
+        appendFeedback("controller", `runner ${activation.runner} accepted the harness's request shape for ${activation.served} but its reply held no tool call (stop: ${activation.shapeStop ?? "none"}). A stage needs tool calls; run the smoke test in docs/local-runners.md before a long flight.`, "runner-shape", "auto");
       }
       const earlier = timeline.filter((r) => r.event === "activate" && r.ok === true && r.stage === activation.stage).at(-1);
       if (earlier && earlier.served !== activation.served) {
@@ -4912,13 +5194,13 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
       // Built after the state is saved, so the metrics include the records just written. A failure here never changes the decision or the timeline.
       try {
         fs.mkdirSync(path.dirname(P.metrics), { recursive: true });
-        fs.writeFileSync(P.metrics, `${JSON.stringify(buildMetrics(metricsInputs()), null, 2)}\n`);
+        fs.writeFileSync(P.metrics, `${JSON.stringify(buildMetrics(metricsInputs({ committing: true })), null, 2)}\n`);
       } catch (e) {
         metricsNote = `METRICS.json was not written: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`;
       }
     }
     if (metricsNote && cfg().policies.feedback && !(exists(P.feedback) && read(P.feedback).includes(JSON.stringify(metricsNote)))) appendFeedback("controller", metricsNote, "metrics", "auto");
-    if (gitFacts().inRepo) gitCommitIfChanged(paths, records.at(-1).event === "end" || activation?.error ? "chore: stage end" : `chore: stage ${records.at(-1).stage}`, { stage: "controller", noSigningFallback: true });
+    if (gitFacts().inRepo) gitCommitIfChanged(paths, extras.halt || activation?.error || records.at(-1)?.event === "end" ? "chore: stage end" : `chore: stage ${records.at(-1)?.stage ?? res.stage}`, { stage: "controller", noSigningFallback: true });
     });
   } catch (e) {
     return { ...res, timelineNote: `the stage timeline was not recorded this call: ${e instanceof Error ? e.message : String(e)}` };
@@ -4928,7 +5210,7 @@ function recordTimeline(res, activation = null, afterReset = () => {}) {
 
 /** The timeline's activate record: the warm-up, between the span that ended and the one that starts. */
 function activationRecord(a) {
-  return { event: "activate", stage: a.stage, round: a.round, runner: a.runner, served: a.served, reported: a.reported, ms: a.ms, ok: !a.error, at: a.afterAt };
+  return { event: "activate", stage: a.stage, round: a.round, runner: a.runner, served: a.served, reported: a.reported, ms: a.ms, ok: !a.error, ...(a.shape ? { shape: a.shape } : {}), at: a.afterAt };
 }
 
 // The follow-up listing only decorates a halt's reason, so its wait is fixed, not a tunable.
@@ -4937,7 +5219,7 @@ const RUNNER_LIST_TIMEOUT_MS = 10000;
 /** One run of the probe script for a role's runner, through spawnSync; the last JSON line it printed, or a failure of our own making. */
 function runProbe(e, mode, timeoutMs) {
   const probePath = envVar("RUNNER_PROBE") || path.join(PLUGIN_ROOT, "scripts", "runner-probe.mjs");
-  const args = [probePath, "--endpoint", e.endpoint, ...(mode === "warm" ? ["--warm", e.served] : ["--models"]), "--timeout-ms", String(timeoutMs), ...(e.tokenEnv ? ["--token-env", e.tokenEnv] : [])];
+  const args = [probePath, "--endpoint", e.endpoint, ...(mode === "warm" ? ["--warm", e.served] : mode === "shape" ? ["--shape", e.served] : ["--models"]), "--timeout-ms", String(timeoutMs), ...(e.tokenEnv ? ["--token-env", e.tokenEnv] : [])];
   const started = Date.now();
   const r = spawnSync(process.execPath, args, { encoding: "utf8", timeout: timeoutMs + RUNNER_BACKSTOP_MS, env: process.env });
   let line = null;
@@ -4958,9 +5240,44 @@ function runProbe(e, mode, timeoutMs) {
  */
 function activateRunner(role) {
   const e = resolveRouting().roles[role];
-  if (!e || !e.runner || e.runner === "anthropic" || e.activate !== "warm") return null;
+  // "shape" warms exactly as "warm" does; its shape check comes with the shape probe (SPEC A-02, A-03).
+  if (!e || !e.runner || e.runner === "anthropic" || (e.activate !== "warm" && e.activate !== "shape")) return null;
   const line = runProbe(e, "warm", e.activateTimeoutMs);
   const base = { runner: e.runner, served: e.served, reported: line.ok ? (line.reported ?? null) : null, ms: Number.isFinite(line.ms) ? line.ms : 0 };
+  if (line.ok && e.activate === "shape") {
+    // The shape check runs once per runner and served id in a flight, and again after a check that did not pass (SPEC A-03).
+    const timeline = Array.isArray(loadState().timeline) ? loadState().timeline : [];
+    const done = timeline.some((r) => r.event === "activate" && r.runner === e.runner && r.served === e.served && r.shape?.ok === true && r.shape.delivered !== false);
+    if (!done) {
+      const sh = runProbe(e, "shape", e.activateTimeoutMs);
+      const shapeMs = Number.isFinite(sh.ms) ? sh.ms : 0;
+      const runResume = 'fix the runner, then resume: kukulu_run_resume({ reason: "<what you fixed>" })';
+      if (sh.ok !== true) {
+        // The runner answered the one-token request but rejects a request shaped like the harness's: no stage can run on it.
+        const error = String(sh.error ?? "the runner did not answer");
+        return {
+          ...base,
+          shape: { ok: false, ms: shapeMs },
+          error,
+          reason: `runner ${e.runner} answered a one-token request for ${e.served} but rejected a request shaped like the harness's (${error}). No stage can run on it as it is served now. See "When the runner rejects the harness's requests" in docs/local-runners.md, ${runResume}`,
+        };
+      }
+      if (sh.delivered === false) {
+        // Accepted, but the later system message never reached the model: the runner's chat template drops it, with no error.
+        return {
+          ...base,
+          shape: { ok: true, toolUse: true, delivered: false, ms: shapeMs, checkedAgainst: sh.checkedAgainst ?? null },
+          error: "the reply did not carry the code sent in a system message",
+          reason: `runner ${e.runner} accepted a request shaped like the harness's for ${e.served}, but the reply did not carry the code sent in a system message after the first user message: the runner's chat template drops such messages. A stage on it would lose the harness's later instructions without an error. See "When the runner drops a later system message" in docs/local-runners.md, fix the template, then resume: kukulu_run_resume({ reason: "<what you fixed>" })`,
+        };
+      }
+      return {
+        ...base,
+        shape: { ok: true, toolUse: sh.toolUse ?? null, delivered: sh.delivered ?? null, ms: shapeMs, checkedAgainst: sh.checkedAgainst ?? null },
+        shapeStop: typeof sh.stop === "string" ? sh.stop : null,
+      };
+    }
+  }
   if (line.ok) return base;
   const error = String(line.error ?? "the runner did not answer");
   const list = runProbe(e, "models", Math.min(e.activateTimeoutMs, RUNNER_LIST_TIMEOUT_MS));
@@ -4969,7 +5286,7 @@ function activateRunner(role) {
   return { ...base, error, reason };
 }
 
-const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0 };
+const COUNTER_START = { verifyRuns: 0, verifyFailures: 0, guardReblocks: null, tasksReopened: 0, activateFailures: 0, mutantsRun: 0, mutantsSurvived: 0, repeatRefusals: 0, stageReoffers: 0 };
 
 /** The metrics counters (.kukulu/metrics/counters.json), or null when the file is absent or unreadable. */
 function readCounters() {
@@ -4995,6 +5312,24 @@ function bumpCounter(name, by = 1) {
   }
 }
 
+/**
+ * Count one mutant that ran its commands, in the flight's counters and in state.review, the count for the review in
+ * progress (round + 1). A state.review of another round is replaced by fresh counts. Never throws: a failure is a
+ * one-line note for the caller to pass on, else null, and nothing is committed.
+ */
+function countMutant(survived) {
+  const notes = [bumpCounter("mutantsRun"), survived ? bumpCounter("mutantsSurvived") : null].filter(Boolean);
+  try {
+    const st = loadState();
+    const round = st.round + 1;
+    const cur = st.review && st.review.round === round ? st.review : { round, mutantsRun: 0, mutantsSurvived: 0 };
+    saveState({ ...st, review: { round, mutantsRun: (cur.mutantsRun ?? 0) + 1, mutantsSurvived: (cur.mutantsSurvived ?? 0) + (survived ? 1 : 0) } });
+  } catch (e) {
+    notes.push(`the review's mutant count was not recorded: ${e instanceof Error ? e.message : String(e)}`);
+  }
+  return notes.length ? notes.join("; ") : null;
+}
+
 function next() {
   try {
     ensureMetricsExcluded();
@@ -5002,14 +5337,27 @@ function next() {
     // the exclusion is a convenience; a decision is never refused for it
   }
   let res = nextDecision();
+  const archiveNote = res.stage === "done" ? closeArchivedSpan() : null;
   let activation = null;
   let countersNote = null;
+  // A stage offered again, in the same round, with PROGRESS.md unchanged, is the same offer: its agent returned without finishing.
+  let offer = null;
+  let stalled = false;
+  if (res.agent && !res.restartRequired && ROLE_OF_STAGE[res.stage]) {
+    const progress = exists(P.progress) ? sha256Hex(fs.readFileSync(P.progress)) : "-";
+    const before = loadState().offer;
+    const count = before && before.stage === res.stage && before.round === res.round && before.progress === progress ? before.count + 1 : 1;
+    if (count >= STAGE_OFFER_LIMIT) {
+      stalled = true;
+      res = nextDecision(`the ${res.stage} stage was offered ${count} times in round ${res.round} and nothing changed between the offers: its agent returned without finishing. Read the agent's last message in the session, fix the cause (a permission it lacks, a runner that cannot serve it, a model that cannot follow the stage's instructions), then resume: kukulu_run_resume({ reason: "<what you fixed>" })`);
+    } else offer = { stage: res.stage, round: res.round, progress, count };
+  }
   if (ROLE_OF_STAGE[res.stage] && res.restartRequired === false) {
     const beforeAt = new Date().toISOString();
     const a = activateRunner(ROLE_OF_STAGE[res.stage]);
     if (a) {
-      const { reason, ...shown } = a;
-      activation = { ...shown, stage: res.stage, round: res.round, beforeAt, afterAt: new Date().toISOString() };
+      const { reason, shapeStop, ...shown } = a;
+      activation = { ...shown, shapeStop, stage: res.stage, round: res.round, beforeAt, afterAt: new Date().toISOString() };
       if (a.error) {
         // The stage does not start: the answer is the halt, shaped as nextDecision's own halts are.
         res = nextDecision(reason);
@@ -5019,8 +5367,56 @@ function next() {
   }
   const out = recordTimeline(res, activation, () => {
     if (activation?.error) countersNote = bumpCounter("activateFailures");
-  });
-  return countersNote ? { ...out, countersNote } : out;
+    if (stalled) countersNote = bumpCounter("stageReoffers") ?? countersNote;
+  }, { offer, halt: stalled });
+  return { ...out, ...(countersNote ? { countersNote } : {}), ...(archiveNote ? { metricsNote: archiveNote } : {}) };
+}
+
+/**
+ * After the summarizer stops, the first kukulu_next of an archived flight closes its open summarize span in the archived
+ * state and, when policies.metrics is on, rewrites the archive's METRICS.json so the committed file includes the
+ * summarizer (SPEC R-02). One commit, `chore: flight metrics`; a second call finds the span closed and writes nothing.
+ * It acts only while the archive is ahead of the base branch, so a merged or older flight's archive is never rewritten.
+ * Never throws: a failure restores both files and is a one-line note, and the decision stays `done`.
+ */
+function closeArchivedSpan() {
+  try {
+    const st = loadState();
+    const a = st.archived;
+    if (!a || typeof a.dir !== "string" || exists(P.plan) || st.awaitingSigning || st.halted) return null;
+    const archivedSpec = path.join(ROOT, a.dir, "SPEC.md");
+    if (!exists(archivedSpec) || !exists(P.spec) || read(P.spec) !== read(archivedSpec)) return null;
+    const stateFile = path.join(ROOT, a.dir, "state.json");
+    const metricsFile = path.join(ROOT, a.dir, "METRICS.json");
+    let archived;
+    try {
+      archived = JSON.parse(read(stateFile));
+    } catch (e) {
+      return `the archived flight's metrics were not rewritten: ${rel(stateFile)} is unreadable (${(e instanceof Error ? e.message : String(e)).split("\n")[0]})`;
+    }
+    const spans = Array.isArray(archived?.timeline) ? archived.timeline.filter((r) => r && (r.event === "start" || r.event === "end")) : [];
+    const last = spans.at(-1);
+    if (last?.event !== "start") return null;
+    const c = finalizeConfig(st);
+    // Only the flight still on its own branch is touched: an archive already on the base branch (a merged flight, or one
+    // archived by an older version) would be rebuilt from this machine's current usage and routing, and committed to the base.
+    const unmerged = git(["log", "-1", "--format=%H", `${c.baseBranch}..HEAD`, "--", rel(stateFile)], { allowFail: true });
+    if (!unmerged.ok || !unmerged.out.trim()) return null;
+    const write = c.policies.metrics === true;
+    if (write && exists(metricsFile) && fs.statSync(metricsFile).isDirectory()) return `the archived flight's metrics were not rewritten: ${rel(metricsFile)} is a directory`;
+    const archivedAt = Date.parse(a.at);
+    const at = Number.isFinite(archivedAt) && archivedAt >= PROCESS_STARTED_AT ? new Date().toISOString() : (typeof a.at === "string" ? a.at : new Date().toISOString());
+    withRollback([stateFile, ...(write ? [metricsFile] : [])], () => {
+      archived.timeline = [...archived.timeline, { event: "end", stage: last.stage, round: last.round, at }];
+      fs.writeFileSync(stateFile, `${JSON.stringify(archived, null, 2)}\n`);
+      if (write) fs.writeFileSync(metricsFile, `${JSON.stringify(buildMetrics(metricsInputs({ committing: true })), null, 2)}\n`);
+      gitCommitIfChanged([stateFile, ...(write ? [metricsFile] : [])], "chore: flight metrics", { stage: "controller" });
+    });
+    pushBranch(gitFacts().branch, c.policies.push);
+    return null;
+  } catch (e) {
+    return `the archived flight's metrics were not rewritten: ${(e instanceof Error ? e.message : String(e)).split("\n")[0]}`;
+  }
 }
 
 /** Whole seconds each stage has run, from the timeline's spans; an open span counts up to now. */
@@ -5108,7 +5504,8 @@ function changelogVerdict() {
   const file = path.join(ROOT, "CHANGELOG.md");
   if (!exists(file)) return null;
   const lines = read(file).split("\n");
-  const start = lines.findIndex((l) => l.startsWith("## ["));
+  // `## [0.1.0]`, `## 0.1.0`, `## v0.1.0`, `## [Unreleased]` and `## Unreleased` all head an entry (SPEC C-11).
+  const start = lines.findIndex((l) => /^## \[?(v?\d+\.\d+|Unreleased)/i.test(l));
   if (start === -1) return null;
   let end = lines.findIndex((l, i) => i > start && l.startsWith("## "));
   if (end === -1) end = lines.length;
@@ -5135,7 +5532,7 @@ function commitFlightMetrics(st, cc, ctx) {
     const file = home ? path.join(home, "METRICS.json") : P.metrics;
     withRollback([file], () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(file, `${JSON.stringify(buildMetrics(metricsInputs()), null, 2)}\n`);
+      fs.writeFileSync(file, `${JSON.stringify(buildMetrics(metricsInputs({ committing: true })), null, 2)}\n`);
       gitCommitIfChanged([file], "chore: flight metrics", { stage: "summarize" });
     });
   } catch (e) {
@@ -5165,7 +5562,12 @@ function prFinalizeCore({ breaking, resign } = {}, ctx) {
   }
   const brk = verdict ? verdict.breaking : breaking !== undefined ? breaking : st.breaking;
   const breakingSource = verdict ? "changelog" : "caller";
-  if (typeof brk !== "boolean") throw new ToolError("breaking is required on the first call: pass true or false");
+  if (typeof brk !== "boolean") {
+    if (exists(path.join(ROOT, "CHANGELOG.md"))) {
+      throw new ToolError("CHANGELOG.md has no entry heading kukulu_pr_finalize can read (## [x.y.z] or ## x.y.z), so it cannot decide whether this flight is breaking. Call kukulu_pr_finalize again with breaking: true or false, from SUMMARY.md's Breaking call");
+    }
+    throw new ToolError("breaking is required on the first call: pass true or false");
+  }
   const cc = finalizeConfig(st);
   // A post-archive state has no signing of its own; the archived copy recorded it.
   let recordedSigning = st.signing;
@@ -5184,6 +5586,13 @@ function prFinalizeCore({ breaking, resign } = {}, ctx) {
   if (!mb) throw new ToolError(`cannot find a merge base with baseBranch '${cc.baseBranch}'; check out the build branch, or fix baseBranch in docs/kukulu.json`);
 
   const branch = gitFacts().branch;
+  // A merged or closed pull request on this branch name belongs to an earlier flight; finalizing it would report it as this one's.
+  if (cc.policies.pr === "draft" && gitFacts().hasOrigin && spawnSync("gh", ["--version"], { encoding: "utf8", timeout: CHECKS_TIMEOUT_MS }).status === 0) {
+    const pr = openPrFor();
+    if (pr.state === "MERGED" || pr.state === "CLOSED") {
+      throw new ToolError(`the pull request for ${branch} is ${pr.state.toLowerCase()}, so it is not this flight's. Call kukulu_run_finish to open a new draft, or push the branch under a new name`);
+    }
+  }
   const summaryPath = exists(P.summary) ? P.summary : st.archived && exists(path.join(ROOT, st.archived.dir, "SUMMARY.md")) ? path.join(ROOT, st.archived.dir, "SUMMARY.md") : null;
 
   const awaiting = (check) => {
@@ -5433,6 +5842,15 @@ function validatePlanTexts({ planText, progressText, configRaw, configError, cla
   if (progressText == null) add("files", "docs/PROGRESS.md is missing");
   if (configRaw == null && !configError) add("files", "docs/kukulu.json is missing");
   if (configError) add("config", configError);
+  // A plan with no mechanical rule checks nothing mechanically; the plan may instead say, under Decisions, why none can be one (SPEC U-07).
+  if (configRaw && typeof configRaw === "object" && !configError && (!Array.isArray(configRaw.constraints) || configRaw.constraints.length === 0)) {
+    const lines = planText == null ? [] : planText.split("\n");
+    const from = lines.findIndex((l) => l.trim() === "## Decisions");
+    const section = from < 0 ? [] : lines.slice(from + 1, (() => { const next = lines.findIndex((l, i) => i > from && /^## /.test(l)); return next < 0 ? lines.length : next; })());
+    if (!section.some((l) => /^(?:- )?No constraints:\s*\S/.test(l))) {
+      add("constraints", 'docs/kukulu.json has no constraint rules, so kukulu_verify would check nothing mechanically. Write at least one rule from the principles in SPEC section 3. If none of them can be a line pattern, add a line starting "No constraints:" with the reason under ## Decisions in docs/PLAN.md');
+    }
+  }
   if (!claudeExists) add("claude", "CLAUDE.md does not exist at the repository root; the implementer reads it first");
   // An archive already under this slug would make kukulu_flight_archive refuse at the very end of the flight.
   const slug = configRaw?.flight;
@@ -5622,8 +6040,63 @@ function swapFlightNotes(claudeText, configText, swap) {
   return claudeText.slice(0, range[0]) + swap(claudeText.slice(range[0], range[1])) + claudeText.slice(range[1]);
 }
 
-function planCommit({ renumber } = {}) {
+/**
+ * What `kukulu_plan_commit({ dryRun: true })` answers (SPEC C-08): every problem a real call would list, plus the candidate
+ * constraints' fixture self-tests and a scan of the working tree, with `from` read from the candidate PROGRESS.md. It runs no
+ * `verify` command and writes nothing: no file, no commit, no state, no counter, no feedback entry.
+ */
+function planDryRun({ problems, planText, progressText, configRaw, configError, renumber, map }) {
+  const all = [...problems];
+  let pr = null;
+  try {
+    pr = progressText != null ? parseProgressText(progressText) : null;
+  } catch {
+    pr = null;
+  }
+  let constraints = null;
+  if (configRaw && typeof configRaw === "object" && !configError) {
+    let resolved = null;
+    try {
+      resolved = cfgFrom(configRaw, planText != null ? planIdsOf(planText) : null);
+    } catch {
+      resolved = null; // the config problem is already in the list
+    }
+    if (resolved) {
+      const checked = checkConstraints(resolved.constraints, ROOT, [], pr);
+      const failing = checked.results.filter((r) => !r.ok);
+      for (const r of failing) {
+        all.push({ check: "constraint", id: r.id, message: r.fixture ? r.fixture : `${r.hits[0].file}:${r.hits[0].line}: ${r.hits[0].text}` });
+      }
+      constraints = { ok: failing.length === 0, total: resolved.constraints.length, failing: failing.map((r) => r.id) };
+    }
+  }
+  const phases = new Map();
+  for (const t of pr?.tasks ?? []) {
+    const m = t.id.match(/^P(\d+)-/);
+    if (m) phases.set(Number(m[1]), (phases.get(Number(m[1])) || 0) + 1);
+  }
+  let waves = [];
+  try {
+    waves = pr ? computeWaves(pr, cfg()).map((w) => ({ index: w.index, streams: Object.keys(w.streams), valid: w.valid })) : [];
+  } catch {
+    waves = [];
+  }
+  return {
+    dryRun: true,
+    ok: all.length === 0,
+    problems: all,
+    constraints,
+    tasks: pr ? pr.tasks.length : 0,
+    phases: [...phases].map(([phase, tasks]) => ({ phase, tasks })),
+    waves,
+    ...(renumber === true ? { renumbered: map } : {}),
+  };
+}
+
+function planCommit({ renumber, dryRun } = {}) {
   if (renumber !== undefined && typeof renumber !== "boolean") throw new ToolError("renumber must be a boolean");
+  if (dryRun !== undefined && typeof dryRun !== "boolean") throw new ToolError("dryRun must be a boolean");
+  const extraProblems = [];
   const readOrNull = (p) => (exists(p) ? read(p) : null);
   let planText = readOrNull(P.plan);
   let progressText = readOrNull(P.progress);
@@ -5635,17 +6108,23 @@ function planCommit({ renumber } = {}) {
   if (renumber === true && planText != null && progressText != null) {
     const started = (progressText.match(/^Started:\s*(.*)$/m) || [])[1];
     const touched = /^- \[[^ ]\] /m.test(progressText);
-    if ((started && !started.startsWith("(")) || touched) {
-      throw new ToolError("renumber is only for a plan no run has touched: docs/PROGRESS.md shows a run has started (a Started: stamp, or a task that is not [ ]). Renumbering now would rewrite ids that commits and log entries already cite.");
+    const startedAlready = (started && !started.startsWith("(")) || touched;
+    if (startedAlready) {
+      const refusal = "renumber is only for a plan no run has touched: docs/PROGRESS.md shows a run has started (a Started: stamp, or a task that is not [ ]). Renumbering now would rewrite ids that commits and log entries already cite.";
+      // A dry run reports it as a problem; the real call refuses.
+      if (!dryRun) throw new ToolError(refusal);
+      extraProblems.push({ check: "renumber", message: refusal });
     }
-    map = renumberMap(planText);
-    // One pass over each text, never chained: P1-03 -> P1-04 must not then become P1-05.
-    const swap = (text) => text.replace(SPLIT_ID, (id) => map[id] || id);
-    planText = swap(planText);
-    progressText = swap(progressText);
-    if (configText != null) configText = configText.replace(/("from"\s*:\s*")([^"]+)(")/g, (_, a, id, b) => `${a}${map[id] || id}${b}`);
-    // CLAUDE.md cites ids too, but only the flight's own notes section is rewritten: earlier flights' sections are history.
-    claudeNew = claudeText != null ? swapFlightNotes(claudeText, configText, swap) : claudeText;
+    if (!startedAlready) {
+      map = renumberMap(planText);
+      // One pass over each text, never chained: P1-03 -> P1-04 must not then become P1-05.
+      const swap = (text) => text.replace(SPLIT_ID, (id) => map[id] || id);
+      planText = swap(planText);
+      progressText = swap(progressText);
+      if (configText != null) configText = configText.replace(/("from"\s*:\s*")([^"]+)(")/g, (_, a, id, b) => `${a}${map[id] || id}${b}`);
+      // CLAUDE.md cites ids too, but only the flight's own notes section is rewritten: earlier flights' sections are history.
+      claudeNew = claudeText != null ? swapFlightNotes(claudeText, configText, swap) : claudeText;
+    }
   }
   let configRaw = null;
   let configError = null;
@@ -5658,7 +6137,8 @@ function planCommit({ renumber } = {}) {
   }
   const inRepo = git(["rev-parse", "--is-inside-work-tree"], { allowFail: true }).ok;
   const branch = inRepo ? git(["rev-parse", "--abbrev-ref", "HEAD"], { allowFail: true }).out || null : null;
-  const problems = validatePlanTexts({ planText, progressText, configRaw, configError, claudeExists: exists(claudePath), branch });
+  const problems = [...extraProblems, ...validatePlanTexts({ planText, progressText, configRaw, configError, claudeExists: exists(claudePath), branch })];
+  if (dryRun === true) return planDryRun({ problems, planText, progressText, configRaw, configError, renumber, map });
   if (problems.length) {
     const head = `${problems.length} problem${problems.length === 1 ? "" : "s"} in the plan; fix every one, then call kukulu_plan_commit again. Nothing was committed.`;
     throw new ToolError(`${head}\n${problems.map((p, i) => `${i + 1}. [${p.check}] ${p.message}`).join("\n")}`, { problems });
@@ -5824,9 +6304,9 @@ const S = (props, required = []) => ({
   additionalProperties: false,
 });
 const TOOLS = [
-  { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
-  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms }; a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
-  { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" } }), fn: planCommit },
+  { name: "kukulu_status", description: "Everything the pipeline knows from disk: which docs exist, task counts by state, branch/base/head, commits (git's count since the merge base with the base branch), lock, round, review verdict, review.mutationFixRounds, and the pull request's CI checks as prChecks (every gh call bounded to 30 s). It also reports counters (the friction counts of .kukulu/metrics/counters.json), harness and activateSeconds (per runner, the total wait of its successful activations, in whole seconds). Read-only.", inputSchema: S({}), fn: () => ({ ...status(), prChecks: prChecks() }) },
+  { name: "kukulu_next", description: "Deterministic stage selection: returns { stage, agent, agentFallback, fallbackAgent, restartRequired, model, agentModel, agentModelExact, round, reason, prompt, streams? }. stage is plan | implement | review | summarize | done | halt. agentModel is the value to pass as the Agent tool's model when agentFallback is true (an alias, or null to pass none); agentModelExact is false when a full claude-* id was mapped to its family alias. restartRequired is true only when the routed model cannot be reached without relaunching the session. Before a stage whose role runs on a runner with activate \"warm\" or \"shape\" it runs the runner probe and waits as long as a model load takes, then returns activation { runner, served, reported, ms, shape? } (with \"shape\", once per runner and served id, a second probe sends a request shaped like the harness's own and shape records whether it was accepted and the tool call delivered, and a runner that rejects it or drops the code halts the flight before the stage); a runner that does not serve its model returns a halt naming the runner, the served id and what it does serve (fix it, then kukulu_run_resume). It writes the stage timeline (state.timeline, and in clean-room mode a stage entry in the chain, committed as chore: stage <stage>), may append runner-drift and metrics feedback entries, and on done or halt writes docs/METRICS.json into that chore: stage end commit when policies.metrics is on; on done for an archived flight whose summarize span is still open it closes the span in the archived state and rewrites the archived METRICS.json in one chore: flight metrics commit; the result may carry metricsNote and countersNote when a metrics file or counter could not be written. The same stage offered a third time in one round with docs/PROGRESS.md unchanged is not offered: the call halts the flight (the agent returned without finishing) before any runner is probed. When a parallel wave's partition is invalid, it also writes a record (state, one feedback entry, one commit, only on a build branch) that the wave runs serially. When streams is present, spawn one implementer per entry, all at once, and wait for all of them.", inputSchema: S({}), fn: next },
+  { name: "kukulu_plan_commit", description: "Validate the plan as a whole and commit it: docs/PLAN.md, docs/PROGRESS.md, docs/kukulu.json and CLAUDE.md must exist and agree (task headings, numbering, dependencies, streams, config, from references). Every problem is listed at once, as numbered lines and as structuredContent.problems [{ check, id?, message }]; nothing is committed while any remain. With renumber: true (only before any run has started) it first renumbers split ids everywhere. On success it commits 'plan: derive build plan from SPEC' and returns { commit, tasks, phases, waves, renumbered }. With dryRun: true it commits nothing and writes nothing: it returns { dryRun, ok, problems, constraints, tasks, phases, waves } after the same checks plus the constraints' fixture self-tests and a scan of the working tree (no verify command is run). For the planner, as its last step.", inputSchema: S({ renumber: { type: "boolean", description: "rewrite split or out-of-sequence task ids (such as P1-02a) to a clean P<n>-01.. sequence everywhere they appear, then validate and commit; refused once a run has started" }, dryRun: { type: "boolean", description: "check everything a real call checks, plus the constraints' fixtures and a scan of the working tree, and return { dryRun, ok, problems, constraints, tasks, phases, waves }; writes and commits nothing" } }), fn: planCommit },
   { name: "kukulu_run_start", description: "Begin (or resume) an implementation run: create/reuse the build branch, arm the implement guard lock, stamp Branch/Started in PROGRESS.md, commit. Idempotent. The result carries signingNote when commits are or will be unsigned and says whether kukulu_pr_finalize will wait for signatures. With stream, also create (or resume) that stream's git worktree for a parallel wave, run parallel.setup in it, and return its cwd: do all of that stream's work inside cwd.", inputSchema: S({ stream: { type: "string", description: "a stream of the current parallel wave, when kukulu_next handed you one" } }), fn: runStart },
   { name: "kukulu_task_next", description: "Select the next task (first [~], else first [ ]), auto-skip tasks whose dependencies are blocked, mark it [~], and return its PLAN.md text, its dependencies' log entries (dependencyLogs) and its own log entries (taskLog, null for a fresh task; an unblock or reopen reason is in it). Returns { done: true } when none remain.", inputSchema: S({ stream: { type: "string", description: "restrict to this stream's tasks (parallel waves only)" } }), fn: taskNext },
   { name: "kukulu_task_done", description: "Mark a task [x] and append its log entry stamped with HEAD's sha. Requires HEAD's commit subject to start with '<id>:' and a clean tree. Commits PROGRESS.md.", inputSchema: S({ stream: { type: "string", description: "the stream this task belongs to, when working in a parallel wave" }, id: { type: "string" }, log: { type: "string", description: "Log entry body, under 15 lines" } }, ["id", "log"]), fn: taskDone },
@@ -5839,7 +6319,7 @@ const TOOLS = [
   },
   { name: "kukulu_verify", description: "Self-tests and runs every docs/kukulu.json constraint against the whole repo (tracked files plus new untracked ones, never ignored files or files untracked before the run started), then runs the verify commands plus extraVerify commands for any path prefix the given files fall under. Returns constraint results and per-command exit status and output tails.", inputSchema: S({ files: { type: "array", items: { type: "string" }, description: "Files touched by the task (optional); narrows extraVerify only, never the constraint scan" }, stream: { type: "string", description: "run in this stream's worktree (parallel waves only); refuses if an exclusive command would run" } }), fn: verify },
   { name: "kukulu_stream_finish", description: "Finish one stream of a parallel wave: requires no open tasks in the stream and a clean worktree, merges the stream's branch into the build branch (git merge --no-ff), then removes the worktree and branch. On a merge conflict it aborts, keeps the stream's branch and worktree, and halts the flight with instructions. Returns { stream, merged, mergeCommit, remainingStreams }.", inputSchema: S({ stream: { type: "string", description: "the stream whose tasks are all done or blocked" } }, ["stream"]), fn: streamFinish },
-  { name: "kukulu_run_finish", description: "End an implementation run: requires zero open tasks and docs/HANDOFF.md; commits it, pushes and opens a draft PR against baseBranch unless policies say otherwise, disarms the lock, records the round as implemented, and reports a whole-tree constraint scan (constraints: { ok, failing }) without refusing on it.", inputSchema: S({}), fn: runFinish },
+  { name: "kukulu_run_finish", description: "End an implementation run: requires zero open tasks and docs/HANDOFF.md; commits it, pushes and opens a draft PR against baseBranch unless policies say otherwise (an open PR on the branch is reused; a merged or closed one is not this flight's, so a new draft is opened), disarms the lock, records the round as implemented, and reports a whole-tree constraint scan (constraints: { ok, failing }) without refusing on it.", inputSchema: S({}), fn: runFinish },
   {
     name: "kukulu_run_halt",
     description: "Stop the flight for an operator-level reason the implementer cannot resolve (a dead signing agent, a full disk, a vanished base branch): records the reason, disarms the lock, commits state and PROGRESS.md if they changed. Never resets or cleans the tree.",
@@ -5886,7 +6366,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_mutate",
-    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, restored, restoredChanges, removed, recoveredMutation }; killed is true when at least one command failed. For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
+    description: "Mutation-test one file: apply one exact find/replace to a clean tracked file, run the verify commands that file triggers (verify plus matching extraVerify), always restore the file, undo anything else the commands changed (tracked files that were clean, untracked files that are new), and commit nothing. Returns { file, killed, verdict, results, constraints: { ok, total, failing }, restored, restoredChanges, removed, recoveredMutation, countersNote? }; killed is true when at least one command failed. It counts the mutant in the flight's mutantsRun and, when it survived, mutantsSurvived, and records the count for the review in progress in state.review (uncommitted). For reviewers checking that a test fails without the mechanic it covers — never edit source by hand instead.",
     inputSchema: S(
       {
         file: { type: "string", description: "repo-relative path of a tracked, clean text file" },
@@ -5904,7 +6384,7 @@ const TOOLS = [
   },
   {
     name: "kukulu_review_submit",
-    description: "Record a review verdict. APPROVED commits REVIEW.md. CHANGES REQUESTED assigns R<N>-<nn> ids, appends '## Review fixes (round N)' to PLAN.md, appends checkbox lines to PROGRESS.md, resets unblocked tasks along with every task skipped because of them (reopenedDependents), and commits 'review: round N'.",
+    description: "A review in which mutants survived (counted by kukulu_mutate) is refused when CHANGES REQUESTED carries no task with source \"mutation\" within review.mutationFixRounds, unless survivorsReviewed is true. Record a review verdict. APPROVED commits REVIEW.md. CHANGES REQUESTED assigns R<N>-<nn> ids, appends '## Review fixes (round N)' to PLAN.md, appends checkbox lines to PROGRESS.md, resets unblocked tasks along with every task skipped because of them (reopenedDependents), and commits 'review: round N'.",
     inputSchema: S({
       verdict: { type: "string", enum: ["APPROVED", "CHANGES REQUESTED"] },
       tasks: {
@@ -5917,6 +6397,7 @@ const TOOLS = [
         }, ["title", "goal", "files", "tests", "source"]),
       },
       unblock: { type: "array", items: S({ id: { type: "string" }, reason: { type: "string" } }, ["id"]) },
+      survivorsReviewed: { type: "boolean", description: "set true only when mutants survived in this review and none of your tasks comes from one; otherwise a review with survivors needs a task with source \"mutation\"" },
     }, ["verdict"]),
     fn: reviewSubmit,
   },
@@ -5934,7 +6415,7 @@ const TOOLS = [
     fn: attest,
   },
   { name: "kukulu_flight_archive", description: "Archive a summarized flight so the repository can run its next flight: move PLAN, PROGRESS, HANDOFF, REVIEW, SUMMARY, kukulu.json, .kukulu/state.json and .kukulu/feedback.jsonl into docs/flights/<slug>/ and docs/attestation/ into docs/flights/<slug>/attestation/ (copying SPEC.md, which stays), write a fresh state.json, commit 'chore: archive flight <slug>' and push per policy. slug defaults to the 'flight' key in docs/kukulu.json. Refused unless the flight is summarized, no run is armed, and the tree is clean. All-or-nothing. Returns { slug, dir, moved, copied, commit, push }.", inputSchema: S({ slug: { type: "string", description: "lowercase letters, digits and - (at most 40 characters); defaults to docs/kukulu.json's flight" } }), fn: flightArchive },
-  { name: "kukulu_pr_finalize", description: "End a flight. When policies.metrics is on it first commits the flight's usage as chore: flight metrics (docs/METRICS.json, or its archived copy under docs/flights/<slug>/), before the push; the result may carry metricsNote when the file could not be written. Checks that every commit since the merge base with baseBranch is signed (judged from the commits, not from state): if so, or if the policy does not expect signatures (policies.signing off, or auto with signing never configured; the result says so in signatures), marks the draft PR ready and, unless breaking is true, enables auto-merge (gh pr merge --auto, never an immediate merge), per policies.finalize and policies.mergeMethod. If any commit is unsigned and signatures are expected the PR stays a draft, state.awaitingSigning is recorded, the steps are appended to SUMMARY.md, and kukulu_next reports done until it is resolved. breaking is required on the first call unless CHANGELOG.md decides it. Returns { signed, unsigned, ready, merge, signatures, breaking, breakingSource, awaitingSigning, resigned, push, pr, next? }; signatures is required or not required: <why>; merge is enabled, skipped: breaking, skipped: policy, skipped: no pull request, skipped: awaiting signing or unavailable: <why>.", inputSchema: S({ breaking: { type: "boolean", description: "whether this flight is a breaking change, so its PR must not auto-merge; optional when CHANGELOG.md decides (its newest entry has or lacks a Breaking changes section; a disagreeing value is refused), required on the first call otherwise, remembered after" }, resign: { type: "boolean", description: "HUMAN-INITIATED ONLY: never pass this on your own. Re-sign every commit of the branch (git rebase -f --rebase-merges --gpg-sign), force-push with lease, then finalize. For an operator who has unlocked the signing agent after an awaiting-signing result" } }), fn: prFinalize },
+  { name: "kukulu_pr_finalize", description: "End a flight. The CHANGELOG's newest entry (## [x.y.z], ## x.y.z, ## vx.y.z or Unreleased) decides whether it is breaking; a changelog with no readable entry heading refuses until breaking is passed. With policies.pr draft and an origin, it first refuses when the branch's pull request is merged or closed (an earlier flight's, not this one's). When policies.metrics is on it first commits the flight's usage as chore: flight metrics (docs/METRICS.json, or its archived copy under docs/flights/<slug>/), before the push; the result may carry metricsNote when the file could not be written. Checks that every commit since the merge base with baseBranch is signed (judged from the commits, not from state): if so, or if the policy does not expect signatures (policies.signing off, or auto with signing never configured; the result says so in signatures), marks the draft PR ready and, unless breaking is true, enables auto-merge (gh pr merge --auto, never an immediate merge), per policies.finalize and policies.mergeMethod. If any commit is unsigned and signatures are expected the PR stays a draft, state.awaitingSigning is recorded, the steps are appended to SUMMARY.md, and kukulu_next reports done until it is resolved. breaking is required on the first call unless CHANGELOG.md decides it. Returns { signed, unsigned, ready, merge, signatures, breaking, breakingSource, awaitingSigning, resigned, push, pr, next? }; signatures is required or not required: <why>; merge is enabled, skipped: breaking, skipped: policy, skipped: no pull request, skipped: awaiting signing or unavailable: <why>.", inputSchema: S({ breaking: { type: "boolean", description: "whether this flight is a breaking change, so its PR must not auto-merge; optional when CHANGELOG.md decides (its newest entry has or lacks a Breaking changes section; a disagreeing value is refused), required on the first call otherwise, remembered after" }, resign: { type: "boolean", description: "HUMAN-INITIATED ONLY: never pass this on your own. Re-sign every commit of the branch (git rebase -f --rebase-merges --gpg-sign), force-push with lease, then finalize. For an operator who has unlocked the signing agent after an awaiting-signing result" } }), fn: prFinalize },
   {
     name: "kukulu_release",
     description: "Release the flight that origin/<base> says was archived last, after a human has merged its pull request: it fetches origin and reads the merged flight from origin/<base>, so it needs no checkout and works from any branch. Tags the merge commit v<x.y.z> from CHANGELOG.md's newest numbered entry (signed when tag.gpgsign is true or the flight's commits were signed), pushes the tag, and creates a GitHub release from that entry (a draft unless publish is true). Refuses before the tag when the fetch fails, origin/<base> has no archived flight, the PR is not MERGED, the CHANGELOG has no numbered entry at the merge commit, or the tag already exists (unless it is at the merge commit and has no release yet, when only the release is created). A repeated call creates only what is missing. Last, fast-forwards the local base only when it is checked out with no tracked changes. For the flight controller, on the operator's request only. Returns { tag, sha, release, draft, flight: { slug, dir, from }, localState, fastForward }.",
@@ -5943,16 +6424,68 @@ const TOOLS = [
   },
   {
     name: "kukulu_agents_sync",
-    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), without which a subagent's first kukulu_status call is denied under any permission mode.",
+    description: "Generate .claude/agents/kukulu-<role>.md from the merged routing config (plugin defaults < global file < profile < docs/kukulu.json roles). Writes only files whose content changed, excludes them from git, and returns the resolved per-role table. `restartRequired` is true only when this is the directory's first population and a changed role's model cannot be named directly by the Agent tool. Also returns `session` (see kukulu_config_show) and ensures the MCP allow rule in .claude/settings.local.json (`permissions` in the result), plus the plugin-root read rule, the configured permissions.allow rules and permissions.defaultMode (`settings` in the result: allowAdded, allowRemoved, defaultMode, env, which also puts CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS=0 into the file's env when it holds no value for it); it records what it wrote in .claude/kukulu-permissions.json and removes only that, without which a subagent's first kukulu_status call is denied under any permission mode.",
     inputSchema: S({}),
     fn: agentsSync,
   },
-  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Read-only.", inputSchema: S({}), fn: configShow },
+  { name: "kukulu_config_show", description: "The merged routing config with the source of every role/key (default | global | profile:<name> | project) and the global file path. Also `permissions` (the global file's permission mode and allow list after the active profile's, with each one's source) and `session`: the host of the session's ANTHROPIC_BASE_URL, its model aliases and notes on unmapped aliases, roles it cannot reach and a reviewer on the implementer's model (null behind the sandbox). Read-only.", inputSchema: S({}), fn: configShow },
   { name: "kukulu_metrics", description: "The flight's metrics object (docs/metrics.md): outcome, wall time, rounds, per-role token use and model wait time, tasks, friction and the tree, computed now from what is on disk. Read-only: writes nothing and makes no commit.", inputSchema: S({}), fn: metricsTool },
 ];
 
 function send(msg) {
   process.stdout.write(JSON.stringify(msg) + "\n");
+}
+
+// ⚠️ ASSUMPTION: how many times kukulu_next may offer one stage in one round with nothing done before it halts the flight (SPEC 5.6).
+const STAGE_OFFER_LIMIT = 3;
+
+// ⚠️ ASSUMPTION: how many identical calls in a row of kukulu_agents_sync or kukulu_config_show a controller gets before it is refused (SPEC 5.6).
+const REPEAT_LIMIT = 5;
+const REPEATED_TOOLS = ["kukulu_agents_sync", "kukulu_config_show"];
+const LOOP_REASON = /^the flight controller called \S+ \d+ times in a row without calling kukulu_next or kukulu_run_halt; the session was looping$/;
+// The last call of one of the two repeated tools in this process, or null once any other tool has been called.
+let lastRepeatable = null;
+
+/**
+ * Count a call of one of the two tools a looping controller repeats: consecutive calls with the same name and the same
+ * arguments, nothing else between. Returns the count including this call, or 0 for any other tool (which also starts the count again).
+ */
+function noteRepeatableCall(name, args) {
+  if (!REPEATED_TOOLS.includes(name)) {
+    lastRepeatable = null;
+    return 0;
+  }
+  const key = `${name}\0${JSON.stringify(args ?? {})}`;
+  lastRepeatable = { key, count: lastRepeatable && lastRepeatable.key === key ? lastRepeatable.count + 1 : 1 };
+  return lastRepeatable.count;
+}
+
+/**
+ * Refuse a repeated call. With a plan on disk the first refusal also halts the flight, so the next session starts from a
+ * clear state (SPEC U-03); every refusal while a plan is on disk is counted. Nothing here may fail the refusal itself.
+ */
+function refuseRepeat(name, n) {
+  let halted = false;
+  try {
+    if (exists(P.plan) && exists(P.progress) && exists(P.config)) {
+      bumpCounter("repeatRefusals");
+      const st = loadState();
+      if (!st.halted && !st.summarized) {
+        const reason = `the flight controller called ${name} ${n} times in a row without calling kukulu_next or kukulu_run_halt; the session was looping`;
+        withRollback([P.state, P.feedback], () => {
+          st.halted = reason;
+          delete st.haltCap;
+          saveState(st);
+          if (cfg().policies.feedback) appendFeedback("controller", reason, "controller-loop", "auto");
+          gitCommitIfChanged([P.state, P.feedback], "chore: run halted", { stage: "controller" });
+        });
+      }
+      halted = LOOP_REASON.test(String(loadState().halted ?? ""));
+    }
+  } catch {
+    // a refusal has no result to carry a note: the halt is best effort
+  }
+  throw new ToolError(`${name} has been called ${n} times in a row with the same arguments, and repeating it changes nothing. If you are the flight controller: call kukulu_next for the next stage, or kukulu_run_halt({ reason: "<what failed>" }) if a stage failed.${halted ? " The flight has been halted so that the next session starts from a clear state" : ""}`);
 }
 
 function handle(req) {
@@ -5981,6 +6514,8 @@ function handle(req) {
       if (!tool) return fail(-32602, `unknown tool ${params?.name}`);
       try {
         checkLayout();
+        const repeated = noteRepeatableCall(params.name, params?.arguments);
+        if (repeated >= REPEAT_LIMIT) refuseRepeat(params.name, repeated);
         const result = tool.fn(params?.arguments || {});
         return reply({ content: [{ type: "text", text: JSON.stringify(result, null, 2) }] });
       } catch (e) {
@@ -5991,6 +6526,25 @@ function handle(req) {
     }
     default:
       return fail(-32601, `method not found: ${method}`);
+  }
+}
+
+// `node mcp/server.mjs --genesis`: write the flight's genesis entry without a session (the sandbox
+// launcher calls it before the container starts). One JSON line on stdout, then exit.
+if (process.argv[2] === "--genesis") {
+  const out = (obj, code) => { process.stdout.write(`${JSON.stringify(obj)}\n`); process.exit(code); };
+  try {
+    checkLayout();
+    const c = cfg();
+    const st = loadState();
+    if (st.cleanroom?.genesis) out({ ok: true, genesis: st.cleanroom.genesis, written: false }, 0);
+    const due = genesisDue(status(), st, c);
+    if (due.early) out({ ok: true, genesis: null, written: false, reason: due.early.reason }, 0);
+    if (!due.due) out({ ok: true, genesis: null, written: false, reason: due.reason }, 0);
+    cleanroomGenesis(c, st);
+    out({ ok: true, genesis: st.cleanroom.genesis, written: true }, 0);
+  } catch (e) {
+    out({ ok: false, error: e instanceof ToolError || e instanceof CleanroomError ? e.message : `${e.message}` }, 1);
   }
 }
 

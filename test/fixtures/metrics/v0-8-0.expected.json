@@ -12,6 +12,9 @@
    "version": null
   }
  ],
+ "rates": {
+  "asOf": "2026-11-03"
+ },
  "usage": null,
  "mode": "general",
  "enforcement": null,
@@ -90,6 +93,10 @@
    "cacheWrite": null,
    "activeSeconds": null,
    "outputPerActiveSecond": null,
+   "stageSeconds": null,
+   "toolSeconds": null,
+   "longestToolSeconds": null,
+   "otherSeconds": null,
    "toolCalls": null,
    "toolErrors": null,
    "apiErrors": null,
@@ -110,6 +117,10 @@
    "cacheWrite": null,
    "activeSeconds": null,
    "outputPerActiveSecond": null,
+   "stageSeconds": null,
+   "toolSeconds": null,
+   "longestToolSeconds": null,
+   "otherSeconds": null,
    "toolCalls": null,
    "toolErrors": null,
    "apiErrors": null,
@@ -130,6 +141,10 @@
    "cacheWrite": null,
    "activeSeconds": null,
    "outputPerActiveSecond": null,
+   "stageSeconds": null,
+   "toolSeconds": null,
+   "longestToolSeconds": null,
+   "otherSeconds": null,
    "toolCalls": null,
    "toolErrors": null,
    "apiErrors": null,
@@ -150,6 +165,10 @@
    "cacheWrite": null,
    "activeSeconds": null,
    "outputPerActiveSecond": null,
+   "stageSeconds": null,
+   "toolSeconds": null,
+   "longestToolSeconds": null,
+   "otherSeconds": null,
    "toolCalls": null,
    "toolErrors": null,
    "apiErrors": null,
@@ -170,6 +189,10 @@
    "cacheWrite": null,
    "activeSeconds": null,
    "outputPerActiveSecond": null,
+   "stageSeconds": null,
+   "toolSeconds": null,
+   "longestToolSeconds": null,
+   "otherSeconds": null,
    "toolCalls": null,
    "toolErrors": null,
    "apiErrors": null,
@@ -180,6 +203,8 @@
  "totals": {
   "requests": null,
   "input": null,
+  "cacheRead": null,
+  "cacheWrite": null,
   "output": null,
   "cost": null,
   "missing": [
@@ -207,7 +232,11 @@
   "guardReblocks": null,
   "verifyRuns": null,
   "verifyFailures": null,
-  "activateFailures": null
+  "mutantsRun": null,
+  "mutantsSurvived": null,
+  "activateFailures": null,
+  "stageReoffers": null,
+  "repeatRefusals": null
  },
  "tree": {
   "commits": null,

@@ -15,3 +15,8 @@ the files they need into the fake's directory; nothing here is run.
   `test/sandbox.mjs` builds (`KUKULU_SANDBOX_IT=1`, docker on `PATH`). It has
   `git`, `ca-certificates`, `curl` and a `kukulu` user with the build-arg uid
   (the host user's, so the bind-mounted project is writable), and no Claude Code.
+- `volume-rm-in-use.txt`, `volume-rm-missing.txt`: the stderr line `docker
+  volume rm` prints for a volume a container still uses, and for one that does
+  not exist. Written by hand in docker's message form, not captured from an
+  engine; a test copies one in as `volume-rm-error`, and the fake then prints
+  it and exits 1 for `volume`.
