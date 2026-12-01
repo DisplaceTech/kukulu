@@ -14,10 +14,32 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Rules this file implements, for the "ok" line. Each task that adds a rule extends it.
-const IMPLEMENTED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16];
+const IMPLEMENTED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17];
 
 // Files the site is made of besides the seeded assets (SPEC section 4).
 const SITE_FILES = ["index.html", "404.html", "styles.css", "copy.js", "_headers", "robots.txt"];
+
+// The devlog is the one part of site/ that grows: an index, an Atom feed, and one directory per
+// entry named <date>-<slug>, each holding index.html. Rule 1 admits exactly these; rule 17 holds
+// the index, the feed and the pages to one another.
+const DEVLOG_FIXED = ["devlog/index.html", "devlog/feed.xml"];
+const DEVLOG_ENTRY = /^devlog\/((\d{4}-\d{2}-\d{2})-[a-z0-9]+(?:-[a-z0-9]+)*)\/index\.html$/;
+const DEVLOG_URL = "https://kukulu.tech/devlog/";
+const DEVLOG_FEED_URL = "https://kukulu.tech/devlog/feed.xml";
+
+// Entry pages among a list of site files, newest first: [{ rel, dir, date }].
+export function devlogEntries(siteFiles) {
+  return siteFiles
+    .map((rel) => DEVLOG_ENTRY.exec(rel))
+    .filter(Boolean)
+    .map((m) => ({ rel: m[0], dir: m[1], date: m[2] }))
+    .sort((a, b) => (a.dir < b.dir ? 1 : a.dir > b.dir ? -1 : 0));
+}
+
+// Every page a browser can open, as a path under the site root: "/", then the devlog.
+export function sitePages(siteDir) {
+  return ["/", "/devlog/", ...devlogEntries(walk(siteDir)).map((e) => `/devlog/${e.dir}/`)];
+}
 
 const CONFIG_KEYS = ["budget", "viewports", "contrastMin", "contrastPairs", "copyFeedbackMs", "servePort"];
 const BUDGET_KEYS = ["textBytes", "fontBytes", "scriptBytes"];
@@ -249,7 +271,7 @@ export function visibleText(html) {
 // ---------------------------------------------------------------- rules
 
 function rule1(ctx) {
-  const allowed = new Set([...SITE_FILES, ...ctx.assetFiles]);
+  const allowed = new Set([...SITE_FILES, ...ctx.assetFiles, ...DEVLOG_FIXED, ...devlogEntries(ctx.siteFiles).map((e) => e.rel)]);
   const present = new Set(ctx.siteFiles);
   for (const rel of allowed) {
     if (!present.has(rel)) ctx.fail(1, `site/${rel}`, `${rel} is missing from the closed file set`, "add it; SPEC section 4 lists every file site/ must hold");
@@ -262,6 +284,7 @@ function rule1(ctx) {
     else if (base.endsWith(".map")) what = "is a source map";
     else if (/^readme/i.test(base)) what = "is a README";
     else if (base.startsWith("_")) what = 'starts with "_" (only _headers may)';
+    else if (rel.startsWith("devlog/")) what = "is not devlog/index.html, devlog/feed.xml or devlog/<date>-<slug>/index.html";
     ctx.fail(1, `site/${rel}`, `${rel} ${what}`, "delete it; site/ holds only the files listed in SPEC section 4");
   }
 }
@@ -334,9 +357,11 @@ function need(ctx, rule, rel) {
 }
 
 const HTML_FILES = ["index.html", "404.html"];
+const devlogHtml = (ctx) => ["devlog/index.html", ...devlogEntries(ctx.siteFiles).map((e) => e.rel)];
+const htmlFiles = (ctx) => [...HTML_FILES, ...devlogHtml(ctx)];
 
 function rule3(ctx) {
-  for (const rel of HTML_FILES) {
+  for (const rel of htmlFiles(ctx)) {
     const src = need(ctx, 3, rel);
     if (src === null) continue;
     for (const el of findAll(parseHtml(src), (n) => "style" in n.attrs || n.tag === "style")) {
@@ -364,6 +389,15 @@ function rule4(ctx) {
     }
     for (const el of findAll(parseHtml(src), (n) => /\son[a-z]+\s*=/i.test(n.attrSource))) {
       ctx.fail(4, `site/${rel}`, `line ${el.line}: <${el.tag}> has an inline event handler attribute`, "remove it; copy.js attaches the handlers");
+    }
+  }
+  for (const rel of devlogHtml(ctx)) {
+    const src = need(ctx, 4, rel);
+    if (src === null) continue;
+    const count = (src.match(/<script/gi) || []).length;
+    if (count > 0) ctx.fail(4, `site/${rel}`, `has ${count} <script> tag(s)`, "remove them; a devlog page has no script");
+    for (const el of findAll(parseHtml(src), (n) => /\son[a-z]+\s*=/i.test(n.attrSource))) {
+      ctx.fail(4, `site/${rel}`, `line ${el.line}: <${el.tag}> has an inline event handler attribute`, "remove it; a devlog page has no script");
     }
   }
   if (js !== null) {
@@ -415,7 +449,7 @@ function rule4(ctx) {
 
 function rule5(ctx) {
   const rootRel = (v) => v.startsWith("/") && !v.startsWith("//");
-  for (const rel of HTML_FILES) {
+  for (const rel of htmlFiles(ctx)) {
     const src = need(ctx, 5, rel);
     if (src === null) continue;
     const tree = parseHtml(src);
@@ -424,7 +458,8 @@ function rule5(ctx) {
     }
     for (const el of findAll(tree, (n) => n.tag === "link" && "href" in n.attrs)) {
       if ((el.attrs.rel || "").split(/\s+/).includes("canonical")) {
-        if (el.attrs.href !== CANONICAL) ctx.fail(5, `site/${rel}`, `line ${el.line}: canonical is "${el.attrs.href}"`, `set it to exactly ${CANONICAL}`);
+        const want = canonicalFor(rel);
+        if (el.attrs.href !== want) ctx.fail(5, `site/${rel}`, `line ${el.line}: canonical is "${el.attrs.href}"`, `set it to exactly ${want}`);
       } else if (!rootRel(el.attrs.href)) {
         ctx.fail(5, `site/${rel}`, `line ${el.line}: <link> href "${el.attrs.href}" is not root-relative`, "serve it from site/ and write /path");
       }
@@ -444,6 +479,8 @@ function rule5(ctx) {
 }
 
 const CANONICAL = "https://kukulu.tech/";
+// The home page and the 404 page name the site; a devlog page names its own directory.
+const canonicalFor = (rel) => (rel.startsWith("devlog/") ? `${CANONICAL}${rel.slice(0, -"index.html".length)}` : CANONICAL);
 const OG_IMAGE = "https://kukulu.tech/og.png";
 
 const numberTokens = (text) => (text.match(/\d[\d,.]*/g) || []).map((t) => t.replace(/[.,]+$/, ""));
@@ -681,7 +718,7 @@ const hiddenAncestor = (n) => {
 };
 
 function rule10(ctx) {
-  for (const rel of HTML_FILES) {
+  for (const rel of htmlFiles(ctx)) {
     const src = need(ctx, 10, rel);
     if (src === null) continue;
     const file = `site/${rel}`;
@@ -732,7 +769,7 @@ function rule11(ctx) {
   for (const l of lines) ctx.fail(11, "site/", l, "do: write the macron as U+016B and only in the standalone word");
 }
 
-// ---- rule 12: headers (SPEC section 6, verbatim)
+// ---- rule 12: headers (SPEC section 6, verbatim, plus the devlog feed's media type)
 
 const HEADERS = `/*
   Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
@@ -745,6 +782,9 @@ const HEADERS = `/*
 /marketplace.json
   Content-Type: application/json; charset=utf-8
   Access-Control-Allow-Origin: *
+
+/devlog/feed.xml
+  Content-Type: application/atom+xml; charset=utf-8
 
 https://:project.pages.dev/*
   X-Robots-Tag: noindex
@@ -874,6 +914,117 @@ function rule16(ctx) {
   }
 }
 
+// ---- rule 17: the devlog's index, feed and pages agree
+
+// Words the devlog never uses of the method or of a local flight.
+const DEVLOG_BANNED = [/\bpatented\b/i, /\bair[- ]?gapped\b/i];
+
+const xmlText = (block, tag) => {
+  const m = new RegExp(`<${tag}(?:\\s[^>]*)?>([\\s\\S]*?)</${tag}>`).exec(block);
+  return m ? collapse(decodeEntities(m[1])) : null;
+};
+
+function rule17(ctx) {
+  const entries = devlogEntries(ctx.siteFiles);
+  const indexFile = "site/devlog/index.html";
+  const feedFile = "site/devlog/feed.xml";
+  const indexSrc = need(ctx, 17, "devlog/index.html");
+  const feedSrc = need(ctx, 17, "devlog/feed.xml");
+  if (entries.length === 0) ctx.fail(17, "site/devlog/", "has no entry page", "add devlog/<date>-<slug>/index.html, or remove the devlog");
+  const feedLink = (tree) => findAll(tree, (n) => n.tag === "link" && n.attrs.rel === "alternate" && n.attrs.type === "application/atom+xml" && n.attrs.href === "/devlog/feed.xml").length === 1;
+  const banned = (file, text) => {
+    for (const re of DEVLOG_BANNED) {
+      const m = re.exec(text);
+      if (m) ctx.fail(17, file, `uses the word "${m[0]}"`, 'write "patent pending" of the method and "local-only" of a flight that stays on local hardware');
+    }
+  };
+
+  // The home page offers the feed too, so a reader's feed finder works from the front door.
+  const homeSrc = need(ctx, 17, "index.html");
+  if (homeSrc !== null && !feedLink(parseHtml(homeSrc))) ctx.fail(17, "site/index.html", "the home page does not link the feed once in its head", 'add <link rel="alternate" type="application/atom+xml" href="/devlog/feed.xml">');
+
+  // Each entry page: its date, its title and the way back to the index.
+  const pages = new Map();
+  for (const e of entries) {
+    const src = need(ctx, 17, e.rel);
+    if (src === null) continue;
+    const file = `site/${e.rel}`;
+    const tree = parseHtml(src);
+    const h1 = byTag(tree, "h1")[0];
+    const title = h1 ? collapse(textContent(h1)) : "";
+    if (title === "") ctx.fail(17, file, "has no h1 title", "give the entry one h1");
+    const times = byTag(tree, "time").map((t) => t.attrs.datetime);
+    if (times.length !== 1 || times[0] !== e.date) ctx.fail(17, file, `its <time datetime> is ${JSON.stringify(times)}`, `keep exactly one <time datetime="${e.date}">, the date in the directory name`);
+    if (!findAll(tree, (n) => n.tag === "link" && (n.attrs.rel || "").split(/\s+/).includes("canonical")).length) ctx.fail(17, file, "has no canonical link", `add <link rel="canonical" href="${canonicalFor(e.rel)}">`);
+    if (!feedLink(tree)) ctx.fail(17, file, "does not link the feed once in its head", 'add <link rel="alternate" type="application/atom+xml" href="/devlog/feed.xml">');
+    if (!findAll(tree, (n) => n.tag === "a" && n.attrs.href === "/devlog/").length) ctx.fail(17, file, "has no link to /devlog/", "link back to the index");
+    banned(file, visibleText(tree));
+    pages.set(e.dir, title);
+  }
+
+  // The index: every entry once, newest first, under the page's own title.
+  const listed = new Map();
+  if (indexSrc !== null) {
+    const tree = parseHtml(indexSrc);
+    if (!feedLink(tree)) ctx.fail(17, indexFile, "does not link the feed once in its head", 'add <link rel="alternate" type="application/atom+xml" href="/devlog/feed.xml">');
+    const main = byTag(tree, "main")[0] || tree;
+    const links = findAll(main, (n) => n.tag === "a" && /^\/devlog\/[^/]+\/$/.test(n.attrs.href || ""));
+    const dirs = links.map((a) => a.attrs.href.slice("/devlog/".length, -1));
+    const want = entries.map((e) => e.dir);
+    if (dirs.join("\n") !== want.join("\n")) {
+      ctx.fail(17, indexFile, `lists [${dirs.join(", ")}]`, `list every entry once, newest first: [${want.join(", ")}]`);
+    }
+    for (const a of links) {
+      const dir = a.attrs.href.slice("/devlog/".length, -1);
+      const text = collapse(textContent(a));
+      if (pages.has(dir) && pages.get(dir) !== text) ctx.fail(17, indexFile, `calls ${dir} ${JSON.stringify(text)} but the page's h1 is ${JSON.stringify(pages.get(dir))}`, "make the two titles equal");
+    }
+    for (const li of byTag(main, "li")) {
+      const a = findAll(li, (n) => n.tag === "a" && /^\/devlog\/[^/]+\/$/.test(n.attrs.href || ""))[0];
+      const sum = findAll(li, (n) => hasClass(n, "post-sum"))[0];
+      if (a) listed.set(a.attrs.href.slice("/devlog/".length, -1), sum ? collapse(textContent(sum)) : "");
+    }
+    banned(indexFile, visibleText(tree));
+  }
+
+  // The feed: one <entry> per page, in the same order, with the same title and summary.
+  if (feedSrc !== null) {
+    const fail = (what, fix) => ctx.fail(17, feedFile, what, fix);
+    if (!feedSrc.startsWith('<?xml version="1.0" encoding="utf-8"?>\n<feed xmlns="http://www.w3.org/2005/Atom">')) fail("does not open with the XML declaration and an Atom <feed>", 'start it <?xml version="1.0" encoding="utf-8"?> then <feed xmlns="http://www.w3.org/2005/Atom">');
+    if (!feedSrc.trimEnd().endsWith("</feed>")) fail("does not end with </feed>", "close the feed");
+    const blocks = feedSrc.match(/<entry>[\s\S]*?<\/entry>/g) || [];
+    const head = feedSrc.replace(/<entry>[\s\S]*?<\/entry>/g, "");
+    if (!head.includes(`<link rel="self" type="application/atom+xml" href="${DEVLOG_FEED_URL}"/>`)) fail("has no self link", `add <link rel="self" type="application/atom+xml" href="${DEVLOG_FEED_URL}"/>`);
+    if (xmlText(head, "id") !== DEVLOG_URL) fail(`its <id> is ${JSON.stringify(xmlText(head, "id"))}`, `set it to ${DEVLOG_URL}`);
+    for (const tag of ["title", "updated"]) if (!xmlText(head, tag)) fail(`has no <${tag}>`, `add the feed's <${tag}>`);
+    if (!/<author>\s*<name>[^<]+<\/name>\s*<\/author>/.test(head)) fail("has no <author> with a <name>", "add one; Atom requires an author");
+    const ids = blocks.map((b) => xmlText(b, "id"));
+    const want = entries.map((e) => `${DEVLOG_URL}${e.dir}/`);
+    if (ids.join("\n") !== want.join("\n")) fail(`its entries are [${ids.join(", ")}]`, `give every page one <entry>, newest first: [${want.join(", ")}]`);
+    blocks.forEach((b, k) => {
+      const e = entries.find((x) => `${DEVLOG_URL}${x.dir}/` === ids[k]);
+      if (!e) return;
+      const bad = (what, fix) => fail(`entry ${e.dir} ${what}`, fix);
+      if (!b.includes(`<link rel="alternate" type="text/html" href="${DEVLOG_URL}${e.dir}/"/>`)) bad("does not link its page", `add <link rel="alternate" type="text/html" href="${DEVLOG_URL}${e.dir}/"/>`);
+      const title = xmlText(b, "title");
+      if (pages.has(e.dir) && title !== pages.get(e.dir)) bad(`is titled ${JSON.stringify(title)} but the page's h1 is ${JSON.stringify(pages.get(e.dir))}`, "make the two titles equal");
+      const summary = xmlText(b, "summary");
+      if (!summary) bad("has no <summary>", "add the summary the index shows");
+      else if (listed.has(e.dir) && summary !== listed.get(e.dir)) bad("has a summary that differs from the index's", "make the two summaries equal");
+      for (const tag of ["published", "updated"]) {
+        const v = xmlText(b, tag) || "";
+        if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}[+-]\d{2}:\d{2}$/.test(v)) bad(`has <${tag}> ${JSON.stringify(v)}`, "write an RFC 3339 timestamp with a numeric offset, such as 2026-11-29T12:00:00-08:00");
+        else if (tag === "published" && !v.startsWith(e.date)) bad(`was published ${v}, not on ${e.date}`, "use the date in the directory name");
+      }
+    });
+    const stamps = blocks.flatMap((b) => ["published", "updated"].map((tag) => xmlText(b, tag) || ""));
+    if (stamps.some((v) => Number.isNaN(Date.parse(v)))) fail("has a timestamp that is not a real date and time", "write each as <date>T<time><offset>");
+    const newest = blocks.map((b) => xmlText(b, "updated") || "").sort((a, b) => Date.parse(a) - Date.parse(b)).pop();
+    if (newest && xmlText(head, "updated") !== newest) fail(`its <updated> is ${xmlText(head, "updated")} but the newest entry's is ${newest}`, "make the feed's <updated> the newest entry's");
+    banned(feedFile, feedSrc);
+  }
+}
+
 export function checkSite(overrides = {}) {
   const opts = { ...defaultOpts(), ...overrides };
   const failures = [];
@@ -901,6 +1052,7 @@ export function checkSite(overrides = {}) {
   rule13(ctx);
   rule14(ctx);
   rule16(ctx);
+  rule17(ctx);
   return failures;
 }
 
@@ -1110,6 +1262,65 @@ CASES.push(
   { rule: 16, name: "rule 16: an empty changes list", expect: '"changes" must be a non-empty array', inject: (t) => writeCopyChanges(t, { ...readJson(t.copyChanges), changes: [] }) },
   { rule: 16, name: "rule 16: a change with an empty old", expect: 'change 1: "old" must be a non-empty string', inject: (t) => writeCopyChanges(t, { ...readJson(t.copyChanges), changes: [{ old: "", new: "x" }] }) },
   { rule: 16, name: "rule 16: a copy-changes file that is not JSON", expect: "is not valid JSON", inject: (t) => fs.writeFileSync(t.copyChanges, "{ nope") },
+);
+
+// The devlog. A case edits the newest entry of the temp copy, whichever that is, so adding an
+// entry never breaks the self-test.
+const newest = (t) => devlogEntries(walk(t.site))[0];
+const editFile = (t, file, fn) => {
+  const p = path.join(t.site, file);
+  const before = fs.readFileSync(p, "utf8");
+  const after = fn(before);
+  if (after === before) throw new Error(`self-test case changed nothing in site/${file}`);
+  fs.writeFileSync(p, after);
+};
+
+CASES.push(
+  { rule: 1, name: "rule 1: a stray file in devlog/", expect: "is not devlog/index.html", inject: (t) => fs.writeFileSync(path.join(t.site, "devlog/notes.txt"), "x") },
+  { rule: 1, name: "rule 1: devlog/feed.xml deleted", expect: "devlog/feed.xml is missing", inject: (t) => fs.rmSync(path.join(t.site, "devlog/feed.xml")) },
+  {
+    rule: 1,
+    name: "rule 1: an entry directory with no date",
+    expect: "is not devlog/index.html",
+    inject: (t) => {
+      fs.mkdirSync(path.join(t.site, "devlog/notes"));
+      fs.copyFileSync(path.join(t.site, newest(t).rel), path.join(t.site, "devlog/notes/index.html"));
+    },
+  },
+  { rule: 3, name: "rule 3: a style attribute in an entry", expect: "has a style attribute", inject: (t) => sub(t, newest(t).rel, '<article class="post">', '<article class="post" style="color:red">') },
+  { rule: 4, name: "rule 4: a script in an entry", expect: "a devlog page has no script", inject: (t) => sub(t, newest(t).rel, "</body>", "<script></script></body>") },
+  { rule: 5, name: "rule 5: an entry with the home page's canonical", expect: "canonical is", inject: (t) => sub(t, newest(t).rel, `<link rel="canonical" href="https://kukulu.tech/devlog/${newest(t).dir}/">`, '<link rel="canonical" href="https://kukulu.tech/">') },
+  { rule: 5, name: "rule 5: a third-party image in the devlog index", expect: "not root-relative", inject: (t) => sub(t, "devlog/index.html", "</main>", '<img src="https://example.com/x.png" alt=""></main>') },
+  { rule: 10, name: "rule 10: a second h1 in an entry", expect: "2 h1 elements", inject: (t) => sub(t, newest(t).rel, "</main>", "<h1>Again</h1></main>") },
+  { rule: 10, name: "rule 10: the devlog index without its skip link", expect: "not the skip link", inject: (t) => sub(t, "devlog/index.html", '<a class="skip" href="#main">Skip to content</a>', "") },
+  {
+    rule: 17,
+    name: "rule 17: an entry page the index does not list",
+    expect: "list every entry once",
+    inject: (t) => {
+      fs.mkdirSync(path.join(t.site, "devlog/2999-01-01-later"));
+      fs.copyFileSync(path.join(t.site, newest(t).rel), path.join(t.site, "devlog/2999-01-01-later/index.html"));
+    },
+  },
+  { rule: 17, name: "rule 17: the index in the wrong order", expect: "list every entry once", inject: (t) => editFile(t, "devlog/index.html", (s) => {
+    const items = s.match(/<li>\s*<p class="post-date">[\s\S]*?<\/li>/g) || [];
+    return items.length < 2 ? s : s.replace(items[0], "\0").replace(items[1], items[0]).replace("\0", items[1]);
+  }) },
+  { rule: 17, name: "rule 17: an index title that differs from the page's", expect: "but the page's h1 is", inject: (t) => sub(t, "devlog/index.html", `<a href="/devlog/${newest(t).dir}/">`, `<a href="/devlog/${newest(t).dir}/">Other: `) },
+  { rule: 17, name: "rule 17: a feed entry removed", expect: "give every page one <entry>", inject: (t) => editFile(t, "devlog/feed.xml", (s) => s.replace(/<entry>[\s\S]*?<\/entry>\n/, "")) },
+  { rule: 17, name: "rule 17: a feed title that differs from the page's", expect: "is titled", inject: (t) => sub(t, "devlog/feed.xml", "<entry>\n<title>", "<entry>\n<title>Other: ") },
+  { rule: 17, name: "rule 17: a feed summary that differs from the index's", expect: "summary that differs", inject: (t) => sub(t, "devlog/feed.xml", "<summary>", "<summary>Other. ") },
+  { rule: 17, name: "rule 17: a feed <updated> behind its newest entry", expect: "newest entry's", inject: (t) => editFile(t, "devlog/feed.xml", (s) => s.replace(/<updated>[^<]*<\/updated>/, "<updated>2000-01-01T00:00:00Z</updated>")) },
+  { rule: 17, name: "rule 17: a feed entry published on another day", expect: "was published", inject: (t) => editFile(t, "devlog/feed.xml", (s) => s.replace(/<published>[^<]*<\/published>/, "<published>2000-01-01T12:00:00-08:00</published>")) },
+  { rule: 17, name: "rule 17: a feed timestamp with no numeric offset", expect: "numeric offset", inject: (t) => editFile(t, "devlog/feed.xml", (s) => s.replace(/<published>[^<]*<\/published>/, (m) => m.replace(/[+-]\d{2}:\d{2}</, "Z<"))) },
+  { rule: 17, name: "rule 17: a home page that does not link the feed", expect: "the home page does not link the feed", inject: (t) => sub(t, "index.html", 'type="application/atom+xml"', 'type="application/rss+xml"') },
+  { rule: 12, name: "rule 12: the feed's media type removed", expect: "differs from the block in SPEC", inject: (t) => sub(t, "_headers", "/devlog/feed.xml\n  Content-Type: application/atom+xml; charset=utf-8\n", "") },
+  { rule: 17, name: "rule 17: a feed with no self link", expect: "has no self link", inject: (t) => sub(t, "devlog/feed.xml", '<link rel="self" ', '<link rel="related" ') },
+  { rule: 17, name: "rule 17: an entry dated differently from its directory", expect: "<time datetime>", inject: (t) => sub(t, newest(t).rel, `<time datetime="${newest(t).date}">`, '<time datetime="2000-01-01">') },
+  { rule: 17, name: "rule 17: an entry that does not link the feed", expect: "does not link the feed", inject: (t) => sub(t, newest(t).rel, 'type="application/atom+xml"', 'type="application/rss+xml"') },
+  { rule: 17, name: "rule 17: an entry with no way back to the index", expect: "has no link to /devlog/", inject: (t) => sub(t, newest(t).rel, 'href="/devlog/"', 'href="/"', true) },
+  { rule: 17, name: "rule 17: air-gapped in an entry", expect: 'uses the word "air-gapped"', inject: (t) => sub(t, newest(t).rel, "</article>", "<p>An air-gapped build.</p></article>") },
+  { rule: 17, name: "rule 17: the method called " + "pat" + "ented in the feed", expect: "uses the word", inject: (t) => sub(t, "devlog/feed.xml", "</subtitle>", ` A ${"pat" + "ented"} method.</subtitle>`) },
 );
 
 function makeTemp(opts) {

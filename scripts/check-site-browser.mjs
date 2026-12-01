@@ -15,7 +15,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig } from "./check-site.mjs";
+import { loadConfig, sitePages } from "./check-site.mjs";
 import { start } from "./serve-site.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -178,8 +178,8 @@ async function withBrowser(fn) {
     for (const domain of ["Runtime", "Log", "Page"]) await page(`${domain}.enable`);
 
     // One page load at one width and scheme; returns the failures it found.
-    const visit = async (url, width, scheme, { shots = false } = {}) => {
-      const label = `${width} ${scheme}`;
+    const visit = async (url, width, scheme, { shots = false, copy = true, name = "" } = {}) => {
+      const label = `${name ? `${name} ` : ""}${width} ${scheme}`;
       const failures = [];
       events = [];
       await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -195,7 +195,8 @@ async function withBrowser(fn) {
         const r = evaluated.result.value;
         if (r.readyState !== "complete") failures.push(`${label}: the page probe ran before the load event (readyState ${r.readyState}); wait for Page.loadEventFired before probing`);
         if (r.scrollWidth > r.clientWidth) failures.push(`${label}: the page scrolls sideways (scrollWidth ${r.scrollWidth} > clientWidth ${r.clientWidth}); find the element wider than the viewport and constrain it`);
-        if (r.buttons.length === 0) failures.push(`${label}: no [data-copy-for] buttons were found`);
+        if (copy && r.buttons.length === 0) failures.push(`${label}: no [data-copy-for] buttons were found`);
+        if (!copy && r.buttons.length > 0) failures.push(`${label}: has [data-copy-for] buttons but no script to run them; remove them, only the home page loads copy.js`);
         for (const b of r.buttons) {
           if (b.hidden || b.w === 0 || b.h === 0) failures.push(`${label}: copy button for ${b.id} is not shown (hidden ${b.hidden}, ${b.w}x${b.h}); copy.js did not run or navigator.clipboard is missing`);
         }
@@ -213,7 +214,8 @@ async function withBrowser(fn) {
         });
         const dir = path.join(ROOT, ".site-shots");
         fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, `${width}-${scheme}.png`), Buffer.from(shot.data, "base64"));
+        const slug = name === "/" || name === "" ? "" : `${name.replace(/^\/|\/$/g, "").replace(/\//g, "-")}-`;
+        fs.writeFileSync(path.join(dir, `${slug}${width}-${scheme}.png`), Buffer.from(shot.data, "base64"));
       }
       return failures;
     };
@@ -244,12 +246,14 @@ async function run({ shots }) {
   let runs = 0;
   try {
     await withBrowser(async ({ visit }) => {
-      for (const width of config.viewports) {
-        for (const scheme of SCHEMES) {
-          const found = await visit(server.url, width, scheme, { shots });
-          runs++;
-          failures.push(...found);
-          if (found.length === 0) process.stdout.write(`check-site-browser: ${width} ${scheme} ok\n`);
+      for (const page of sitePages(path.join(ROOT, "site"))) {
+        for (const width of config.viewports) {
+          for (const scheme of SCHEMES) {
+            const found = await visit(new URL(page, server.url).href, width, scheme, { shots, copy: page === "/", name: page });
+            runs++;
+            failures.push(...found);
+            if (found.length === 0) process.stdout.write(`check-site-browser: ${page} ${width} ${scheme} ok\n`);
+          }
         }
       }
     });
@@ -330,6 +334,21 @@ const CASES = [
     expect: "no [data-copy-for] buttons",
     inject: (dir) => replaceAllIn(dir, "index.html", "data-copy-for", "data-self-test-for"),
   },
+  {
+    name: "overflow on the devlog index is caught",
+    expect: "the page scrolls sideways",
+    page: "/devlog/",
+    inject: (dir) => {
+      replaceIn(dir, "devlog/index.html", "</main>", '<div class="self-test-wide">x</div></main>');
+      fs.appendFileSync(path.join(dir, "styles.css"), "\n.self-test-wide{width:5000px;height:4px}\n");
+    },
+  },
+  {
+    name: "a copy button on a devlog page is caught",
+    expect: "has [data-copy-for] buttons",
+    page: "/devlog/",
+    inject: (dir) => replaceIn(dir, "devlog/index.html", "</main>", '<button type="button" data-copy-for="x">Copy</button></main>'),
+  },
 ];
 
 async function selfTest() {
@@ -356,20 +375,22 @@ async function selfTest() {
     await withBrowser(async (session) => {
       profile = session.profile;
       pid = session.pid;
-      const probe = async (dir) => {
+      const probe = async (dir, page = "/") => {
         const server = await start({ port: 0, siteDir: dir });
         try {
-          return await session.visit(server.url, width, "dark");
+          return await session.visit(new URL(page, server.url).href, width, "dark", { copy: page === "/", name: page });
         } finally {
           await server.close();
         }
       };
       const clean = await probe(copyOfSite());
       report("baseline passes", clean.length === 0, clean.join("; "));
+      const cleanDevlog = await probe(copyOfSite(), "/devlog/");
+      report("the devlog index passes", cleanDevlog.length === 0, cleanDevlog.join("; "));
       for (const c of CASES) {
         const dir = copyOfSite();
         c.inject(dir);
-        const found = await probe(dir);
+        const found = await probe(dir, c.page);
         report(c.name, found.some((f) => f.includes(c.expect)), `expected a failure containing ${JSON.stringify(c.expect)}, got ${found.length ? found.join("; ") : "none"}`);
       }
       // Events from the failing cases above must not leak into the next visit.

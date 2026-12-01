@@ -262,6 +262,32 @@ pre.lines .ln::before{content:counter(line);display:inline-block;width:2.2em;col
 .footer-brand-name{font-weight:800;font-size:18px;letter-spacing:-.02em}
 .footer-meta{margin:0;display:flex;flex-wrap:wrap;gap:6px 14px;font-size:14px;color:var(--muted)}
 
+/* Devlog: the index at /devlog/ and one page per entry */
+.sec-post{padding-top:72px}
+.post{max-width:760px;display:flex;flex-direction:column;gap:32px}
+.post-title{margin:0;font-size:clamp(32px,4.4vw,52px);line-height:1.08;letter-spacing:-.03em;font-weight:800;text-wrap:balance}
+.eyebrow a{color:inherit}
+.prose{display:flex;flex-direction:column;gap:18px}
+.prose>*{margin:0}
+.prose h2{margin-top:22px;font-size:24px;line-height:1.2;letter-spacing:-.01em;font-weight:750}
+.prose p,.prose li{color:var(--muted)}
+.prose b{color:var(--ink);font-weight:700}
+.prose ul{padding-left:22px;display:flex;flex-direction:column;gap:8px}
+.prose code{font-size:.88em;overflow-wrap:anywhere}
+.prose pre{padding:14px 16px;overflow-x:auto;background:var(--code-bg);border:1px solid var(--line2);border-radius:10px;color:var(--code-ink);font-size:14px;line-height:1.7}
+.prose pre code{font-size:inherit;overflow-wrap:normal}
+.prose .proof-table{min-width:560px;font-size:15px}
+.prose .proof-table thead th:first-child{width:auto}
+.prose .proof-table td{vertical-align:top}
+.post-foot{margin:0}
+.posts{list-style:none;margin:0;padding:0;border-top:1px solid var(--line2)}
+.posts li{padding:26px 0;border-bottom:1px solid var(--line);display:flex;flex-direction:column;gap:8px}
+.post-date{margin:0;font-family:var(--mono);font-size:13px;letter-spacing:.08em;color:var(--accent-text)}
+.post-name{margin:0;font-size:24px;font-weight:700;line-height:1.25}
+.post-name a{color:var(--ink);text-decoration:none}
+.post-name a:hover{color:var(--accent-text)}
+.post-sum{margin:0;color:var(--muted)}
+
 @media (max-width:860px){
 .pipe,.ev{grid-template-columns:minmax(0,1fr);row-gap:64px}
 .fwd{top:calc(100% + 26px);left:calc(50% - 28px);transform:rotate(90deg)}

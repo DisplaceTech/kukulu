@@ -90,6 +90,28 @@ Run it against the branch preview URL that Cloudflare shows on the deployment, t
 6. **The social card.** Paste `https://kukulu.tech/` into a draft post on Mastodon or Slack. The card shows `og.png` and the title.
 7. **Before announcing,** make `DisplaceTech/kukulu`, `ericmann/cleanflate` and `ericmann/cleanflate-bench` public. The install command and the Proof section's links depend on them.
 
+## The devlog
+
+`site/devlog/` is the one part of the site that grows. It is static files like the rest, with no build step:
+
+| Path | What |
+|---|---|
+| `site/devlog/index.html` | The index at `/devlog/`, entries newest first |
+| `site/devlog/<date>-<slug>/index.html` | One page per entry, at `/devlog/<date>-<slug>/` |
+| `site/devlog/feed.xml` | The Atom feed, one `<entry>` per page |
+
+The index, the feed and the pages are written together by a generator that is kept with the entries' drafts, outside this repository, and its output is committed here. A page can also be changed by hand: add the entry at the top of the index's list and of the feed, with the same title and summary in both, and set the feed's `<updated>` to the new entry's. Either way `npm run check:site` (rule 17) fails until the three agree. A devlog page loads no script. The home page and every devlog page name the feed in a `<link rel="alternate">` in the head, and feed timestamps carry a numeric offset.
+
+After a deploy, add these to the launch checklist's header checks:
+
+```bash
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/devlog/"            # 200
+curl -sI "$URL/devlog/feed.xml" | grep -i 'content-type'           # application/atom+xml; charset=utf-8
+curl -s -o /dev/null -w '%{http_code}\n' "$URL/devlog/no-such/"    # 404
+```
+
+`site/_headers` gives the feed its media type, as it does for `/marketplace.json`; without that rule Pages serves it with the type it gives `.xml` files. Paste `$URL/devlog/feed.xml` into a feed reader once to see that it reads the entries.
+
 ## Rolling back
 
 Pages project → **Deployments**, pick the last good production deployment, then **Rollback to this deployment**. The rollback takes effect immediately and doesn't need a rebuild.

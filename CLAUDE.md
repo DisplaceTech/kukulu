@@ -59,11 +59,11 @@ Kūkulu is a Claude Code plugin: a dependency-free MCP server (`mcp/server.mjs`)
 | `templates/` | SPEC skeleton, routing example, constraint examples |
 | `test/harness.mjs` + the suites | `plugin`, `protocol`, `state`, `implement`, `review`, `routing`, `constraints`, `feedback`, `streams`, `guard`, `drive`, from 0.7.0 `cleanroom` and `attest`, from 0.8.0 `sandbox` and `bundles`, and from 0.9.0 `metrics`; `test/fixtures/` holds recorded data |
 | `docs/*.md`, `README.md`, `CHANGELOG.md`, `CONTRIBUTING.md` | User and maintainer docs |
-| `site/` | The kukulu.tech landing page, deployed as-is by Cloudflare Pages; a closed file set |
+| `site/` | The kukulu.tech landing page, deployed as-is by Cloudflare Pages; a closed file set, plus the devlog under `site/devlog/` (an index, `feed.xml` and one `<date>-<slug>/index.html` per entry) |
 | `docs/site/` | The site's inputs: approved mockup, screens, seeded assets, `checks.json`, `DEPLOY.md`; never deployed |
-| `scripts/check-site.mjs` | Static site checks with `--self-test` and `--report`; exports `loadConfig`, `checkSite`, `parseHtml`, `visibleText` |
-| `scripts/serve-site.mjs` | Local server for `site/`; exports `start({ port }) → { url, close }` |
-| `scripts/check-site-browser.mjs` | Rule 15 through Chrome's DevTools protocol and Node's built-in `WebSocket` |
+| `scripts/check-site.mjs` | Static site checks with `--self-test` and `--report`; exports `loadConfig`, `checkSite`, `parseHtml`, `visibleText`, `devlogEntries`, `sitePages`; rule 17 holds the devlog's index, feed and pages to one another |
+| `scripts/serve-site.mjs` | Local server for `site/`; exports `start({ port }) → { url, close }`; a path ending in `/` serves that directory's `index.html` |
+| `scripts/check-site-browser.mjs` | Rule 15 through Chrome's DevTools protocol and Node's built-in `WebSocket`, on the home page and every devlog page |
 
 ## Constraints
 

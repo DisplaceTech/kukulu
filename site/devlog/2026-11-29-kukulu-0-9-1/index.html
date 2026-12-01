@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kūkulu 0.9.1 — Kūkulu</title>
+<meta name="description" content="A patch release: a sandboxed flight starts with its genesis as entry 1, a local runner can be checked with a request shaped like the harness’s own, and a flight halts where it used to loop.">
+<link rel="canonical" href="https://kukulu.tech/devlog/2026-11-29-kukulu-0-9-1/">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1620" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F3F0E8" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kūkulu">
+<meta property="og:title" content="Kūkulu 0.9.1 — Kūkulu">
+<meta property="og:description" content="A patch release: a sandboxed flight starts with its genesis as entry 1, a local runner can be checked with a request shaped like the harness’s own, and a flight halts where it used to loop.">
+<meta property="og:url" content="https://kukulu.tech/devlog/2026-11-29-kukulu-0-9-1/">
+<meta property="og:image" content="https://kukulu.tech/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kūkulu — Rebuild from the spec. Prove nothing leaked.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/atom+xml" title="Kūkulu devlog" href="/devlog/feed.xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-wght-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-ext-wght-normal.woff2">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header grid-bg">
+<div class="wrap">
+<nav class="nav" aria-label="Primary">
+<a class="brand" href="/">
+<svg class="brand-mark" width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="brand-name">Kūkulu</span>
+</a>
+<ul class="nav-links">
+<li><a href="/#start">Get started</a></li>
+<li><a href="/#proof">Proof</a></li>
+<li><a href="/devlog/">Devlog</a></li>
+<li><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+
+<main id="main" class="wrap sec sec-post sec-last">
+<article class="post">
+<div class="sec-head">
+<p class="eyebrow"><a href="/devlog/">Devlog</a> · <time datetime="2026-11-29">2026-11-29</time></p>
+<h1 class="post-title">Kūkulu 0.9.1</h1>
+</div>
+<div class="prose">
+<p>Kūkulu 0.9.1 was released on 2026-11-29. It is a patch release: fixes, documentation, and a few checks that stop a failure seen in a real flight. Much of it comes from three flights of one small spec run that week, two of them on local models. The full list is in the <a href="https://github.com/DisplaceTech/kukulu/blob/v0.9.1/CHANGELOG.md">changelog</a>.</p>
+<h2>The sandbox</h2>
+<p>Three fixes, as the changelog states them:</p>
+<ul>
+<li>A sandboxed flight started with <code>node scripts/sandbox.mjs run</code> has its genesis as entry 1 and passes its first gate.</li>
+<li>Under <code>container+proxy</code> the proxy and the log socket append nothing, and let nothing out, until the genesis exists.</li>
+<li>The sandbox passes credentials to the engine by name, so no value is on its command line.</li>
+</ul>
+<p>No rebuild made at this enforcement level is published yet. Both rebuilds on the home page were enforced by hooks, which is a tripwire and not a sandbox.</p>
+<h2>Local runners</h2>
+<ul>
+<li><code>runner-probe.mjs --shape</code> sends one request shaped like the harness’s own and reports whether the runner accepted it. With <code>activate: "shape"</code> on a runner, a runner that rejects that shape, or drops a system message that follows a user message, halts the flight before the stage.</li>
+<li><code>runners.&lt;name&gt;.effort</code> sets an effort level for roles on a non-Anthropic runner.</li>
+<li><code>permissions</code> in the global config holds a permission mode and an allow list. The project’s own file may not carry them.</li>
+</ul>
+<h2>Stopping instead of looping</h2>
+<ul>
+<li>The fifth identical <code>kukulu_agents_sync</code> or <code>kukulu_config_show</code> call in a row is refused and halts the flight.</li>
+<li>A stage offered three times in one round with nothing done halts the flight.</li>
+<li><code>kukulu_plan_commit</code> refuses a plan with no constraint rules and no stated reason.</li>
+<li><code>policies.holdUnclassified</code> holds a clean-room flight before its summary until every denied call has a verdict. It is off by default.</li>
+</ul>
+<h2>Metrics</h2>
+<ul>
+<li>In general mode the summarizer’s usage is now recorded after the flight is archived. Before this, every total left it out.</li>
+<li>A usage record carries the time spent waiting on tool calls.</li>
+<li>The comparison of two flights says when a flight’s reviewer ran on its implementer’s model.</li>
+<li>A cost is called an estimate and carries the date of its rate table.</li>
+</ul>
+<h2>Before updating</h2>
+<p>A clean-room flight whose genesis was written by 0.9.0 fails a gate check on 0.9.1. Finish or archive it first. General-mode flights are not affected, and a 0.9.0 attestation bundle verifies unchanged.</p>
+<h2>How it was built</h2>
+<p>A Kūkulu flight on 0.9.0 built 0.9.1 from a spec: 63 of 63 tasks, approved at the second review, 15 h 16 min of pipeline time, about $178 in model usage at API list prices. That figure is partial, because the summarizer’s usage is missing from it: the bug listed under Metrics. The <a href="https://github.com/DisplaceTech/kukulu/tree/v0.9.1/docs/flights/v0-9-1">flight’s records</a> are in the repository.</p>
+<p>Each fix answers a failure seen once, in one setup. The manual checks in the flight’s handoff are not all done.</p>
+</div>
+<p class="post-foot"><a href="/devlog/" class="link-arrow"><span aria-hidden="true">←</span> All entries</a></p>
+</article>
+</main>
+
+<footer class="site-footer">
+<div class="wrap footer-inner">
+<div class="footer-brand">
+<svg class="brand-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="footer-brand-name">Kūkulu</span>
+</div>
+<p class="footer-meta"><span>Apache-2.0</span><span aria-hidden="true">·</span><span>Patent pending</span><span aria-hidden="true">·</span><span>© 2026 Displace Technologies LLC</span><span aria-hidden="true">·</span><a href="/devlog/feed.xml">Feed</a><span aria-hidden="true">·</span><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></p>
+</div>
+</footer>
+</body>
+</html>

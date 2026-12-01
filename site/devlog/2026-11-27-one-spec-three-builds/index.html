@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>One spec, built three times, reviewed three ways — Kūkulu</title>
+<meta name="description" content="One small spec, three flights on different models, and three ways of reviewing the results: each flight’s own reviewer, a probe written from the spec, and a blind review by another model family.">
+<link rel="canonical" href="https://kukulu.tech/devlog/2026-11-27-one-spec-three-builds/">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1620" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F3F0E8" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kūkulu">
+<meta property="og:title" content="One spec, built three times, reviewed three ways — Kūkulu">
+<meta property="og:description" content="One small spec, three flights on different models, and three ways of reviewing the results: each flight’s own reviewer, a probe written from the spec, and a blind review by another model family.">
+<meta property="og:url" content="https://kukulu.tech/devlog/2026-11-27-one-spec-three-builds/">
+<meta property="og:image" content="https://kukulu.tech/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kūkulu — Rebuild from the spec. Prove nothing leaked.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/atom+xml" title="Kūkulu devlog" href="/devlog/feed.xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-wght-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-ext-wght-normal.woff2">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header grid-bg">
+<div class="wrap">
+<nav class="nav" aria-label="Primary">
+<a class="brand" href="/">
+<svg class="brand-mark" width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="brand-name">Kūkulu</span>
+</a>
+<ul class="nav-links">
+<li><a href="/#start">Get started</a></li>
+<li><a href="/#proof">Proof</a></li>
+<li><a href="/devlog/">Devlog</a></li>
+<li><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+
+<main id="main" class="wrap sec sec-post sec-last">
+<article class="post">
+<div class="sec-head">
+<p class="eyebrow"><a href="/devlog/">Devlog</a> · <time datetime="2026-11-27">2026-11-27</time></p>
+<h1 class="post-title">One spec, built three times, reviewed three ways</h1>
+</div>
+<div class="prose">
+<p>One small spec, for a command-line encoder with a library, went through Kūkulu 0.9.0 three times in two days. All three flights ran in general mode, with no clean-room controls.</p>
+<h2>Three builds</h2>
+<div class="table-wrap">
+<table class="proof-table">
+<thead>
+<tr>
+<th scope="col">Flight</th>
+<th scope="col">Models</th>
+<th scope="col">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">A</th>
+<td>Claude Fable 5.2 plans, Claude Sonnet 5.5 implements, Claude Opus 5.5 reviews</td>
+<td>Approved at the third review. 42 min. About $18.10 in model usage at API list prices; partial, because the summarizer’s usage was not recorded</td>
+</tr>
+<tr>
+<th scope="row">B</th>
+<td>qwen3.5-122b, served locally, in every role</td>
+<td>Approved at the second review. 9 h 47 min, of which 4 h 44 min were waits at three permission prompts. No cost figure</td>
+</tr>
+<tr>
+<th scope="row">C</th>
+<td>qwen3.5-122b plans and implements; gpt-oss-20b reviews; both local, behind a swapping proxy</td>
+<td>Not finished. 22 of 22 tasks implemented; the reviewer gave up twice without reviewing; stopped by hand</td>
+</tr>
+</tbody>
+</table>
+</div>
+<h2>Three reviews</h2>
+<p><b>Each flight’s own reviewer.</b> A’s raised two findings over three rounds. B’s reviewer was the same model as its implementer: it raised three findings, all missing tests, and approved. C’s produced nothing.</p>
+<p><b>A probe written from the spec.</b> 185 checks against the public surface only.</p>
+<div class="table-wrap">
+<table class="proof-table">
+<thead>
+<tr>
+<th scope="col">Tree</th>
+<th scope="col">Probe checks passed</th>
+<th scope="col">Its own test suite</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">A</th>
+<td>185 of 185</td>
+<td>150 of 150</td>
+</tr>
+<tr>
+<th scope="row">B</th>
+<td>156 of 185</td>
+<td>1,351 of 1,351</td>
+</tr>
+<tr>
+<th scope="row">C</th>
+<td>162 of 185</td>
+<td>1,222 of 1,222 (as reported by the session that flew it)</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>15 of B’s 29 failures are behaviour. Among them, a round trip of piped input over 64 KiB loses data.</p>
+<p><b>A blind review of B by a different model family.</b> Claude Opus 5.5 was given B’s approved tree, the spec and Kūkulu’s reviewer instructions. It had no probe, no cross-test result and no list of faults. It returned changes requested, with 20 findings. Of 15 faults already known from the probe it caught 12, filed 2 as defects of the spec, and missed 1. It also found the cause of the piped-input fault: the encoder exits before the pipe drains.</p>
+<h2>What this does not show</h2>
+<ul>
+<li><b>One small target, one run per setup.</b> A single run cannot separate a model from chance. Nothing here is about clean-room builds.</li>
+<li><b>The independent reviewer was stronger as well as different.</b> The result does not separate the two. That needs a reviewer of another family and similar strength.</li>
+<li><b>The probe was written by the same model as flight A’s planner.</b> It is independent of both implementers and of B, and not of A’s plan. A’s 185 of 185 is weaker evidence than B’s 156.</li>
+<li><b>Flight C is not a test of a second family.</b> Its reviewer never read the code.</li>
+<li><b>The spec has three defects of its own.</b> They partly explain four of B’s faults. A built from the same text and passes.</li>
+</ul>
+<p>Passing your own tests and your own model’s review was not enough here. B and C each pass every test they wrote.</p>
+<h2>What 0.9.1 took from it</h2>
+<ul>
+<li>The comparison of two flights says when a flight’s reviewer ran on its implementer’s model.</li>
+<li><code>kukulu_plan_commit</code> refuses a plan with no constraint rules and no stated reason. B’s plan had none; A’s had 18.</li>
+<li>The summarizer’s usage is recorded, so a total is no longer partial for that reason.</li>
+<li>The fifth identical controller call in a row halts the flight. C’s controller made 76 in 8 min.</li>
+</ul>
+</div>
+<p class="post-foot"><a href="/devlog/" class="link-arrow"><span aria-hidden="true">←</span> All entries</a></p>
+</article>
+</main>
+
+<footer class="site-footer">
+<div class="wrap footer-inner">
+<div class="footer-brand">
+<svg class="brand-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="footer-brand-name">Kūkulu</span>
+</div>
+<p class="footer-meta"><span>Apache-2.0</span><span aria-hidden="true">·</span><span>Patent pending</span><span aria-hidden="true">·</span><span>© 2026 Displace Technologies LLC</span><span aria-hidden="true">·</span><a href="/devlog/feed.xml">Feed</a><span aria-hidden="true">·</span><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></p>
+</div>
+</footer>
+</body>
+</html>

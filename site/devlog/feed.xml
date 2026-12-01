@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="utf-8"?>
+<feed xmlns="http://www.w3.org/2005/Atom">
+<title>Kūkulu devlog</title>
+<subtitle>What changed in Kūkulu and what its flights found, with the numbers and their limits.</subtitle>
+<link rel="self" type="application/atom+xml" href="https://kukulu.tech/devlog/feed.xml"/>
+<link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/"/>
+<id>https://kukulu.tech/devlog/</id>
+<updated>2026-11-29T12:00:00-08:00</updated>
+<author><name>Displace Technologies LLC</name></author>
+<rights>© 2026 Displace Technologies LLC</rights>
+<entry>
+<title>Kūkulu 0.9.1</title>
+<link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/2026-11-29-kukulu-0-9-1/"/>
+<id>https://kukulu.tech/devlog/2026-11-29-kukulu-0-9-1/</id>
+<published>2026-11-29T12:00:00-08:00</published>
+<updated>2026-11-29T12:00:00-08:00</updated>
+<summary>A patch release: a sandboxed flight starts with its genesis as entry 1, a local runner can be checked with a request shaped like the harness’s own, and a flight halts where it used to loop.</summary>
+</entry>
+<entry>
+<title>One spec, built three times, reviewed three ways</title>
+<link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/2026-11-27-one-spec-three-builds/"/>
+<id>https://kukulu.tech/devlog/2026-11-27-one-spec-three-builds/</id>
+<published>2026-11-27T12:00:00-08:00</published>
+<updated>2026-11-27T12:00:00-08:00</updated>
+<summary>One small spec, three flights on different models, and three ways of reviewing the results: each flight’s own reviewer, a probe written from the spec, and a blind review by another model family.</summary>
+</entry>
+<entry>
+<title>A first local flight on a DGX Spark, and what broke</title>
+<link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/2026-11-26-first-local-flight/"/>
+<id>https://kukulu.tech/devlog/2026-11-26-first-local-flight/</id>
+<published>2026-11-26T12:00:00-08:00</published>
+<updated>2026-11-26T12:00:00-08:00</updated>
+<summary>Every role on one local model: the error messages met on the way, a flight that took 9 h 47 min with three permission prompts in it, and what 0.9.1 changed.</summary>
+</entry>
+</feed>

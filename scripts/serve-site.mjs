@@ -10,7 +10,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadConfig } from "./check-site.mjs";
+import { loadConfig, sitePages } from "./check-site.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SITE_DIR = path.join(ROOT, "site");
@@ -26,8 +26,9 @@ const TYPES = {
   ".ico": "image/x-icon",
   ".woff2": "font/woff2",
   ".txt": "text/plain",
+  ".xml": "application/xml",
 };
-const TEXT_TYPES = new Set([".html", ".css", ".js", ".json", ".txt"]);
+const TEXT_TYPES = new Set([".html", ".css", ".js", ".json", ".txt", ".xml"]);
 
 // An unindented line is a path pattern; the indented "Name: value" lines under it are its headers.
 function parseHeaders(text) {
@@ -110,13 +111,20 @@ export async function start({ port, siteDir = SITE_DIR } = {}) {
     }
     const forbid = () => send(req, res, 403, "/*", "text/plain; charset=utf-8", Buffer.from("Forbidden\n"));
     if (decoded === null || decoded.includes("\0")) return forbid();
-    const target = path.resolve(root, `.${decoded === "/" ? "/index.html" : decoded}`);
+    // A path that ends in "/" is its directory's index.html, as on Cloudflare Pages.
+    const target = path.resolve(root, `.${decoded.endsWith("/") ? `${decoded}index.html` : decoded}`);
     if (target !== root && !target.startsWith(root + path.sep)) return forbid();
     const rel = path.relative(root, target);
     let body = null;
     if (rel !== "_headers") {
       try {
-        if (fs.statSync(target).isFile()) body = fs.readFileSync(target);
+        const stat = fs.statSync(target);
+        if (stat.isFile()) body = fs.readFileSync(target);
+        else if (stat.isDirectory() && fs.existsSync(path.join(target, "index.html"))) {
+          // Pages redirects a directory without its slash; relative links would break otherwise.
+          send(req, res, 308, decoded, "text/plain; charset=utf-8", Buffer.from("Redirecting\n"), { Location: `${raw}/` });
+          return;
+        }
       } catch {
         body = null;
       }
@@ -234,6 +242,15 @@ async function selfTest() {
     const missing = await request(server.url, "GET", "/no-such-page");
     check("GET /no-such-page is 404", missing.status === 404);
     check("the 404 body is the not-found page", missing.body.includes("Page not found."));
+    const devlog = await request(server.url, "GET", "/devlog/");
+    check("GET /devlog/ is the devlog index", devlog.status === 200 && devlog.headers["content-type"] === "text/html; charset=utf-8" && devlog.body.includes('href="/devlog/feed.xml"'));
+    check("GET /devlog/ carries the CSP", (devlog.headers["content-security-policy"] || "").includes("default-src 'none'"));
+    const noSlash = await request(server.url, "GET", "/devlog");
+    check("GET /devlog redirects to /devlog/", noSlash.status === 308 && noSlash.headers.location === "/devlog/");
+    const feed = await request(server.url, "GET", "/devlog/feed.xml");
+    check("GET /devlog/feed.xml is application/atom+xml; charset=utf-8", feed.status === 200 && feed.headers["content-type"] === "application/atom+xml; charset=utf-8");
+    for (const page of sitePages(SITE_DIR)) check(`GET ${page} is 200`, (await request(server.url, "GET", page)).status === 200);
+    check("GET /devlog/no-such-entry/ is 404", (await request(server.url, "GET", "/devlog/no-such-entry/")).status === 404);
     check("GET /_headers is 404", (await request(server.url, "GET", "/_headers")).status === 404);
     check("GET /../package.json is 403", (await request(server.url, "GET", "/../package.json")).status === 403);
     check("GET /%2e%2e/package.json is 403", (await request(server.url, "GET", "/%2e%2e/package.json")).status === 403);

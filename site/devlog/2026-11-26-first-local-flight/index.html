@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A first local flight on a DGX Spark, and what broke — Kūkulu</title>
+<meta name="description" content="Every role on one local model: the error messages met on the way, a flight that took 9 h 47 min with three permission prompts in it, and what 0.9.1 changed.">
+<link rel="canonical" href="https://kukulu.tech/devlog/2026-11-26-first-local-flight/">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1620" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F3F0E8" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kūkulu">
+<meta property="og:title" content="A first local flight on a DGX Spark, and what broke — Kūkulu">
+<meta property="og:description" content="Every role on one local model: the error messages met on the way, a flight that took 9 h 47 min with three permission prompts in it, and what 0.9.1 changed.">
+<meta property="og:url" content="https://kukulu.tech/devlog/2026-11-26-first-local-flight/">
+<meta property="og:image" content="https://kukulu.tech/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kūkulu — Rebuild from the spec. Prove nothing leaked.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/atom+xml" title="Kūkulu devlog" href="/devlog/feed.xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-wght-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-ext-wght-normal.woff2">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header grid-bg">
+<div class="wrap">
+<nav class="nav" aria-label="Primary">
+<a class="brand" href="/">
+<svg class="brand-mark" width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="brand-name">Kūkulu</span>
+</a>
+<ul class="nav-links">
+<li><a href="/#start">Get started</a></li>
+<li><a href="/#proof">Proof</a></li>
+<li><a href="/devlog/">Devlog</a></li>
+<li><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+
+<main id="main" class="wrap sec sec-post sec-last">
+<article class="post">
+<div class="sec-head">
+<p class="eyebrow"><a href="/devlog/">Devlog</a> · <time datetime="2026-11-26">2026-11-26</time></p>
+<h1 class="post-title">A first local flight on a DGX Spark, and what broke</h1>
+</div>
+<div class="prose">
+<p>The first local-only Kūkulu flight ran on 2026-11-26: every role and the controller on one model, qwen3.5-122b, served on a DGX Spark. Kūkulu 0.9.0, Claude Code 2.1.332, <code>llama-server</code> build 8245 with <code>--jinja</code>, a 131,072-token context and one slot. These are the failures met on the way to that flight, and in it.</p>
+<h2>The probe passed and the first request failed</h2>
+<p>Kūkulu’s warm probe got a 200. Claude Code’s first request got a 400. The message begins and ends:</p>
+<pre><code>API Error: 400 Unable to generate parser for this template. Automatic parser generation failed:</code></pre>
+<pre><code>Jinja Exception: System message must be at the beginning.</code></pre>
+<p>The model’s chat template raises on a system message that is not first, and Claude Code sends system messages inside the conversation. The fix was a patched copy of the template, loaded with <code>--chat-template-file</code>, that renders a later system message in place. Deleting the guard is the wrong fix for this template: later system messages would then be skipped with no error.</p>
+<p>One re-run seemed to pass and had gone to the Anthropic API, because that command did not set the variables that point at the runner.</p>
+<h2>Two settings</h2>
+<p>For a model id it does not recognize, Claude Code assumes a 1M-token window. The server had 131,072, so the session would not compact in time. <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> sets the window; 120000 was used.</p>
+<p>A runner with no token still needs <code>ANTHROPIC_AUTH_TOKEN</code> set to something.</p>
+<h2>A newer model, then a newer server</h2>
+<p>A second, newer model was tried the same evening and has not flown. Build 8245 refused it:</p>
+<pre><code>missing tensor 'blk.64.ssm_conv1d.weight'</code></pre>
+<p>A current build loaded the same file in under 1 min. That build rejects <code>--no-mmap</code>; it has <code>--load-mode none</code>. Its first request then failed with:</p>
+<pre><code>400 reasoning_effort "high" is not supported by the chat template, supported levels: low, medium, xhigh</code></pre>
+<p><code>CLAUDE_CODE_EFFORT_LEVEL=medium</code> got past it.</p>
+<h2>The flight</h2>
+<p>It ended approved after 9 h 47 min. 4 h 44 min of that were three permission prompts, all in the implementer. The longest, 4 h 36 min, was a pipe into <code>xxd</code>, and it ran overnight. Behind all three:</p>
+<pre><code>Auto mode can't check actions in this session</code></pre>
+<p>Auto mode’s check does not run through a local endpoint.</p>
+<ul>
+<li>Output per second of model wait was 16.4 to 25.1 tokens by role. The figure includes prefill and is not decode speed.</li>
+<li>The implementer was compacted twice, the first time as “ran out of context”.</li>
+<li>One restart, which is expected on a first run: <code>KUKULU: RESTART REQUIRED</code>.</li>
+<li>Kūkulu refused eight tool calls, and each was recovered from. Three of the messages: <code>mutation.targeted.default must be an object { cmd, timeoutMs }</code>, <code>HEAD commit 'progress: P2-02 done' is not this task's commit</code> and <code>docs/HANDOFF.md does not exist</code>.</li>
+</ul>
+<h2>Limits</h2>
+<p>This is one model on one server build with one slot, on one small spec, in general mode. The reviewer was the same model as the implementer, and a later probe found faults that review passed; that is the entry of 2026-11-27. No local clean-room flight has run.</p>
+<h2>What 0.9.1 changed</h2>
+<ul>
+<li><code>runner-probe.mjs --shape</code> sends a request shaped like the harness’s own, so the first failure above shows before a flight starts.</li>
+<li><code>runners.&lt;name&gt;.effort</code> sets an effort level a runner accepts.</li>
+<li><code>permissions</code> in the global config names a permission mode and an allow list for a flight.</li>
+<li>The implementer’s commit message goes to a path inside the project. One of the three prompts was a write to <code>/tmp</code>.</li>
+<li><a href="https://github.com/DisplaceTech/kukulu/blob/v0.9.1/docs/local-runners.md">docs/local-runners.md</a> covers the rest.</li>
+</ul>
+</div>
+<p class="post-foot"><a href="/devlog/" class="link-arrow"><span aria-hidden="true">←</span> All entries</a></p>
+</article>
+</main>
+
+<footer class="site-footer">
+<div class="wrap footer-inner">
+<div class="footer-brand">
+<svg class="brand-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="footer-brand-name">Kūkulu</span>
+</div>
+<p class="footer-meta"><span>Apache-2.0</span><span aria-hidden="true">·</span><span>Patent pending</span><span aria-hidden="true">·</span><span>© 2026 Displace Technologies LLC</span><span aria-hidden="true">·</span><a href="/devlog/feed.xml">Feed</a><span aria-hidden="true">·</span><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></p>
+</div>
+</footer>
+</body>
+</html>
