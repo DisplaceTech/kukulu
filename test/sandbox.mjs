@@ -600,7 +600,9 @@ const exchange = (target, bytes, { until = null, then = null } = {}) => new Prom
     const lines = calls(d).split("\n").filter(Boolean);
     const runAt = lines.findIndex((l) => l.startsWith("run "));
     const inspects = lines.map((l, i) => (l.startsWith("inspect ") ? i : -1)).filter((i) => i >= 0);
-    ok(runAt >= 0 && inspects.length >= 2 && inspects[0] < runAt && inspects[1] > runAt, "...the run line comes before any second inspect answer");
+    // The container starts in the background and the first poll follows at once, so the poll's line can reach the
+    // fake's log before the run line does. The fake answers inspect only after its run line, so the last one is after it.
+    ok(runAt >= 0 && inspects.length >= 2 && inspects[0] < runAt && inspects.at(-1) > runAt, "...the engine is asked before the run line, and its last inspect answer comes after it");
     const atReady = fs.existsSync(path.join(d, "log-at-ready.jsonl")) ? fs.readFileSync(path.join(d, "log-at-ready.jsonl"), "utf8").split("\n").filter(Boolean).map((l) => JSON.parse(l)) : [];
     eq(atReady.length + "|" + atReady[0]?.kind, "1|genesis", "at the moment ready appears the log holds exactly one entry, the genesis");
     ok(!fs.existsSync(path.join(d, "ready-timeout")), "a stale ready is removed before the container starts (the fake saw this run's ready, with the genesis already logged)");
