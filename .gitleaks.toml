@@ -20,3 +20,11 @@ description = "fake signer key id quoted in the round 1 review"
 condition = "AND"
 commits = ["79f3342f71a2640b6694f59ea196290541b768f5"]
 regexes = ['''0123456789ABCDEF''']
+
+# The fingerprint of cleanlz4's signing key: the SHA-256 of a public key,
+# published so that a reader can pin the signer when verifying a bundle. The
+# site's verify command follows `--key` with it, which the generic-api-key
+# rule reads as a credential. Allowlist this one value.
+[[allowlists]]
+description = "public signer fingerprint in the site's verify commands"
+regexes = ['''29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75''']
