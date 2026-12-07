@@ -563,7 +563,7 @@ git add docs/SPEC.md &amp;&amp; git commit -m "spec"</code></pre>
 
 <div style="overflow-x: auto; border: 1px solid var(--line2); border-radius: 10px; background: var(--bg2)">
 <table style="width: 100%; min-width: 320px; border-collapse: collapse; font-size: 16px">
-<caption style="caption-side: bottom; text-align: left; padding: 14px 20px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.55; color: var(--muted)">From the signed 0.2.0 attestation bundle in the <a href="https://github.com/ericmann/cleanlz4">cleanlz4</a> repository. Throughput measured on one x86 machine. <b style="color: var(--ink); font-weight: 600">Limits:</b> one target library; the guard was enforced by hooks, not a sandbox. 0.1.0’s similarity controls were cross-language and did not separate, and its score did not support independence, so 0.2.0 re-scored against same-language controls.</caption>
+<caption style="caption-side: bottom; text-align: left; padding: 14px 20px; border-top: 1px solid var(--line); font-size: 13px; line-height: 1.55; color: var(--muted)">From the signed 0.2.0 attestation bundle in the <a href="https://github.com/ericmann/cleanlz4">cleanlz4</a> repository. Throughput measured on one x86 machine. <b style="color: var(--ink); font-weight: 600">Limits:</b> one target library; in 0.1.0 and 0.2.0, the flights that built the decoder, the guard was enforced by hooks, not a sandbox. 0.1.0’s similarity controls were cross-language and did not separate, and its score did not support independence, so 0.2.0 re-scored against same-language controls.</caption>
 <thead>
 <tr>
 <th scope="col" style="text-align: left; padding: 14px 20px; font-family: var(--mono); font-size: 12px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--line2); width: 168px">Claim</th>
@@ -606,15 +606,18 @@ git add docs/SPEC.md &amp;&amp; git commit -m "spec"</code></pre>
 <div style="display: flex; flex-direction: column; gap: 12px">
 <p style="margin: 0; font-family: var(--mono); font-size: 13px; font-weight: 500; letter-spacing: 0.1em; text-transform: uppercase; color: var(--muted)">Verify it yourself</p>
 <p style="margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted)">Signer fingerprint: <code style="font-size: 14px; color: var(--ink); overflow-wrap: anywhere">sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75</code></p>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted)">The command checks the bundle of the 0.2.1 flight and requires its enforcement level. That flight ran at <code>container+proxy</code>: the harness had no network of its own, and model traffic left through an allowlisting proxy that logged every connection, 7 in all, each to <code>api.anthropic.com:443</code>. 0.2.1 is a patch flight. The decoder was built in 0.1.0 and 0.2.0, which ran with the guard as a tripwire.</p>
 <div class="codebox" style="display: flex; align-items: flex-start; gap: 8px; background: var(--code-bg); border: 1px solid var(--line2); border-radius: 10px; padding: 10px 10px 10px 16px">
-<pre style="flex: 1 1 auto; min-width: 0; margin: 0; padding: 8px 0; overflow-x: auto; font-size: 15px; line-height: 1.8; color: var(--code-ink)"><code>git clone --depth 1 https://github.com/ericmann/cleanlz4 &amp;&amp; node cleanlz4/attestation/cleanlz4-0-2-0/verify.mjs cleanlz4/attestation/cleanlz4-0-2-0 --key sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75</code></pre>
+<pre style="flex: 1 1 auto; min-width: 0; margin: 0; padding: 8px 0; overflow-x: auto; font-size: 15px; line-height: 1.8; color: var(--code-ink)"><code>git clone --depth 1 https://github.com/ericmann/cleanlz4 &amp;&amp; node cleanlz4/attestation/cleanlz4-0-2-1/verify.mjs cleanlz4/attestation/cleanlz4-0-2-1 --key sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75 --require-enforcement container+proxy</code></pre>
 </div>
-<p style="margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted)">Needs git and Node 22 or later. The fingerprint is also in the repository’s README; check that the two match. The last line the verifier prints is <code>verify-attestation: PASS</code>.</p>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted)">Needs git and Node 22 or later. The fingerprint is also in the repository’s README; check that the two match. The verifier first prints two notes for each of the 17 commits made inside the container, which are unsigned; the signed checkpoints vouch for them. The last line it prints is <code>verify-attestation: PASS</code>.</p>
+<p style="margin: 0; font-size: 15px; line-height: 1.55; color: var(--muted)"><b>Limits of 0.2.1:</b> no tool call was denied, so the bundle holds no verdicts. The package cache was filled over the network before the flight began, outside the proxy and outside the signed log. The test oracle links the original library through a crate that bundles its source, so that source was present inside the container. The policy denies agents any read of it, and no read appears in the log.</p>
 </div>
 
 <div style="display: flex; flex-wrap: wrap; gap: 12px 28px">
 <a href="https://github.com/ericmann/cleanlz4" style="min-height: 44px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600">cleanlz4 repository <span aria-hidden="true">↗</span></a>
-<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-0" style="min-height: 44px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600">Published bundle <span aria-hidden="true">↗</span></a>
+<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-1" style="min-height: 44px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600">Published bundle, 0.2.1 <span aria-hidden="true">↗</span></a>
+<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-0" style="min-height: 44px; display: inline-flex; align-items: center; gap: 8px; font-weight: 600">Published bundle, 0.2.0 <span aria-hidden="true">↗</span></a>
 </div>
 </article>
 </div>

@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>A clean-room flight inside the sandbox — Kūkulu</title>
+<meta name="description" content="The cleanlz4 0.2.1 flight ran inside a container with no network of its own, and its signed bundle is public: one command checks it and requires that enforcement level.">
+<link rel="canonical" href="https://kukulu.tech/devlog/2026-12-06-cleanlz4-0-2-1-sandboxed/">
+<meta name="color-scheme" content="dark light">
+<meta name="theme-color" content="#0B1620" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F3F0E8" media="(prefers-color-scheme: light)">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="icon" href="/favicon.ico" sizes="32x32">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<meta property="og:type" content="article">
+<meta property="og:site_name" content="Kūkulu">
+<meta property="og:title" content="A clean-room flight inside the sandbox — Kūkulu">
+<meta property="og:description" content="The cleanlz4 0.2.1 flight ran inside a container with no network of its own, and its signed bundle is public: one command checks it and requires that enforcement level.">
+<meta property="og:url" content="https://kukulu.tech/devlog/2026-12-06-cleanlz4-0-2-1-sandboxed/">
+<meta property="og:image" content="https://kukulu.tech/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Kūkulu — Rebuild from the spec. Prove nothing leaked.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="alternate" type="application/atom+xml" title="Kūkulu devlog" href="/devlog/feed.xml">
+<link rel="stylesheet" href="/styles.css">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-wght-normal.woff2">
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/fonts/hanken-grotesk-latin-ext-wght-normal.woff2">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+
+<header class="site-header grid-bg">
+<div class="wrap">
+<nav class="nav" aria-label="Primary">
+<a class="brand" href="/">
+<svg class="brand-mark" width="36" height="36" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="brand-name">Kūkulu</span>
+</a>
+<ul class="nav-links">
+<li><a href="/#start">Get started</a></li>
+<li><a href="/#proof">Proof</a></li>
+<li><a href="/devlog/">Devlog</a></li>
+<li><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></li>
+</ul>
+</nav>
+</div>
+</header>
+
+<main id="main" class="wrap sec sec-post sec-last">
+<article class="post">
+<div class="sec-head">
+<p class="eyebrow"><a href="/devlog/">Devlog</a> · <time datetime="2026-12-06">2026-12-06</time></p>
+<h1 class="post-title">A clean-room flight inside the sandbox</h1>
+</div>
+<div class="prose">
+<p>The last entry said that no rebuild made at the sandbox’s enforcement level was published. One is now. The cleanlz4 0.2.1 flight ran on 2026-11-30 on Kūkulu 0.9.1, and its signed bundle has been in the <a href="https://github.com/ericmann/cleanlz4#attestation">cleanlz4 repository</a> since 2026-12-06.</p>
+<h2>What ran</h2>
+<p>The 0.2.1 flight ran at <code>container+proxy</code>: the harness had no network of its own, and model traffic left through an allowlisting proxy that logged every connection. The log holds 7 connections, each to <code>api.anthropic.com:443</code>, and none was refused.</p>
+<p>0.2.1 is a patch flight. The decoder was built in 0.1.0 and 0.2.0, which ran with the guard as a tripwire. This flight changed no decoder code.</p>
+<div class="table-wrap">
+<table class="proof-table">
+<thead>
+<tr>
+<th scope="col"></th>
+<th scope="col"></th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<th scope="row">Tasks</th>
+<td>18 of 18</td>
+</tr>
+<tr>
+<th scope="row">Reviews</th>
+<td>2, approved at the second, after one finding from mutation testing</td>
+</tr>
+<tr>
+<th scope="row">Logged tool calls</th>
+<td>315</td>
+</tr>
+<tr>
+<th scope="row">Denied calls</th>
+<td>0</td>
+</tr>
+<tr>
+<th scope="row">Pipeline time</th>
+<td>1 h 11 min</td>
+</tr>
+<tr>
+<th scope="row">Model usage</th>
+<td>about $21 at API list prices, without the summarizer, whose usage was not recorded</td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>All four roles ran on Claude models through one vendor’s API.</p>
+<h2>Checking it</h2>
+<pre><code>git clone --depth 1 https://github.com/ericmann/cleanlz4 &amp;&amp; node cleanlz4/attestation/cleanlz4-0-2-1/verify.mjs cleanlz4/attestation/cleanlz4-0-2-1 --key sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75 --require-enforcement container+proxy</code></pre>
+<p>It needs git and Node 22 or later. <code>--require-enforcement</code> makes the verifier fail a bundle built at a lower level; the two earlier cleanlz4 bundles fail with it, as they should. The last line printed is <code>verify-attestation: PASS</code>.</p>
+<p>Before that line the verifier prints 34 notes, two for each of 17 commits. Commits made inside the container are unsigned; the signed checkpoints vouch for them.</p>
+<h2>What it does not show</h2>
+<ul>
+<li>No tool call was denied, so the bundle holds no verdicts. The 11 denied calls of the two earlier flights are still unclassified in their signed logs.</li>
+<li>The package cache was filled over the network before the flight began, outside the proxy and outside the signed log.</li>
+<li>The test oracle links the original library through a crate that bundles its source, so that source was present inside the container. The policy denies agents any read of it, and no read appears in the log.</li>
+<li>The proxy sees a host and a port. It does not see what an allowed host serves.</li>
+<li>What a model learned in training is outside every boundary. The similarity score measures that, and for this flight it reads “independence supported on every separable metric”.</li>
+</ul>
+<h2>What it took</h2>
+<p>A sandboxed flight started the documented way on 0.9.0 halted at its first gate. 0.9.1 fixed that, and this flight is the first one to finish on the fix. One thing still failed: pushes from inside the container, which has no route to the git host. The server outside pushed at the end.</p>
+</div>
+<p class="post-foot"><a href="/devlog/" class="link-arrow"><span aria-hidden="true">←</span> All entries</a></p>
+</article>
+</main>
+
+<footer class="site-footer">
+<div class="wrap footer-inner">
+<div class="footer-brand">
+<svg class="brand-mark" width="24" height="24" viewBox="0 0 32 32" aria-hidden="true"><path d="M9 7 H23"></path><path d="M9 12 V19 A7 7 0 0 0 23 19 V12"></path></svg>
+<span class="footer-brand-name">Kūkulu</span>
+</div>
+<p class="footer-meta"><span>Apache-2.0</span><span aria-hidden="true">·</span><span>Patent pending</span><span aria-hidden="true">·</span><span>© 2026 Displace Technologies LLC</span><span aria-hidden="true">·</span><a href="/devlog/feed.xml">Feed</a><span aria-hidden="true">·</span><a href="https://github.com/DisplaceTech/kukulu">GitHub</a></p>
+</div>
+</footer>
+</body>
+</html>
