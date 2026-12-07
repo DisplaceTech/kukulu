@@ -5,9 +5,17 @@
 <link rel="self" type="application/atom+xml" href="https://kukulu.tech/devlog/feed.xml"/>
 <link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/"/>
 <id>https://kukulu.tech/devlog/</id>
-<updated>2026-11-29T12:00:00-08:00</updated>
+<updated>2026-12-06T12:00:00-08:00</updated>
 <author><name>Displace Technologies LLC</name></author>
 <rights>© 2026 Displace Technologies LLC</rights>
+<entry>
+<title>A clean-room flight inside the sandbox</title>
+<link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/2026-12-06-cleanlz4-0-2-1-sandboxed/"/>
+<id>https://kukulu.tech/devlog/2026-12-06-cleanlz4-0-2-1-sandboxed/</id>
+<published>2026-12-06T12:00:00-08:00</published>
+<updated>2026-12-06T12:00:00-08:00</updated>
+<summary>The cleanlz4 0.2.1 flight ran inside a container with no network of its own, and its signed bundle is public: one command checks it and requires that enforcement level.</summary>
+</entry>
 <entry>
 <title>Kūkulu 0.9.1</title>
 <link rel="alternate" type="text/html" href="https://kukulu.tech/devlog/2026-11-29-kukulu-0-9-1/"/>

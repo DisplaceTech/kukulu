@@ -473,7 +473,7 @@ git add docs/SPEC.md &amp;&amp; git commit -m "spec"</code></pre>
 
 <div class="table-wrap">
 <table class="proof-table">
-<caption>From the signed 0.2.0 attestation bundle in the <a href="https://github.com/ericmann/cleanlz4">cleanlz4</a> repository. Throughput measured on one x86 machine. <b>Limits:</b> one target library; the guard was enforced by hooks, not a sandbox. 0.1.0’s similarity controls were cross-language and did not separate, and its score did not support independence, so 0.2.0 re-scored against same-language controls.</caption>
+<caption>From the signed 0.2.0 attestation bundle in the <a href="https://github.com/ericmann/cleanlz4">cleanlz4</a> repository. Throughput measured on one x86 machine. <b>Limits:</b> one target library; in 0.1.0 and 0.2.0, the flights that built the decoder, the guard was enforced by hooks, not a sandbox. 0.1.0’s similarity controls were cross-language and did not separate, and its score did not support independence, so 0.2.0 re-scored against same-language controls.</caption>
 <thead>
 <tr>
 <th scope="col">Claim</th>
@@ -516,15 +516,18 @@ git add docs/SPEC.md &amp;&amp; git commit -m "spec"</code></pre>
 <div class="verify">
 <p class="kicker">Verify it yourself</p>
 <p class="verify-fp">Signer fingerprint: <code>sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75</code></p>
+<p class="verify-note">The command checks the bundle of the 0.2.1 flight and requires its enforcement level. That flight ran at <code>container+proxy</code>: the harness had no network of its own, and model traffic left through an allowlisting proxy that logged every connection, 7 in all, each to <code>api.anthropic.com:443</code>. 0.2.1 is a patch flight. The decoder was built in 0.1.0 and 0.2.0, which ran with the guard as a tripwire.</p>
 <div class="codebox">
-<pre><code>git clone --depth 1 https://github.com/ericmann/cleanlz4 &amp;&amp; node cleanlz4/attestation/cleanlz4-0-2-0/verify.mjs cleanlz4/attestation/cleanlz4-0-2-0 --key sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75</code></pre>
+<pre><code>git clone --depth 1 https://github.com/ericmann/cleanlz4 &amp;&amp; node cleanlz4/attestation/cleanlz4-0-2-1/verify.mjs cleanlz4/attestation/cleanlz4-0-2-1 --key sha256:29eb2de703efe67ab50bf992d6c66c1e75d824010c727b1a76b0b336a5ed9f75 --require-enforcement container+proxy</code></pre>
 </div>
-<p class="verify-note">Needs git and Node 22 or later. The fingerprint is also in the repository’s README; check that the two match. The last line the verifier prints is <code>verify-attestation: PASS</code>.</p>
+<p class="verify-note">Needs git and Node 22 or later. The fingerprint is also in the repository’s README; check that the two match. The verifier first prints two notes for each of the 17 commits made inside the container, which are unsigned; the signed checkpoints vouch for them. The last line it prints is <code>verify-attestation: PASS</code>.</p>
+<p class="verify-note"><b>Limits of 0.2.1:</b> no tool call was denied, so the bundle holds no verdicts. The package cache was filled over the network before the flight began, outside the proxy and outside the signed log. The test oracle links the original library through a crate that bundles its source, so that source was present inside the container. The policy denies agents any read of it, and no read appears in the log.</p>
 </div>
 
 <div class="links-row">
 <a href="https://github.com/ericmann/cleanlz4" class="link-arrow link-ext">cleanlz4 repository <span aria-hidden="true">↗</span></a>
-<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-0" class="link-arrow link-ext">Published bundle <span aria-hidden="true">↗</span></a>
+<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-1" class="link-arrow link-ext">Published bundle, 0.2.1 <span aria-hidden="true">↗</span></a>
+<a href="https://github.com/ericmann/cleanlz4/tree/main/attestation/cleanlz4-0-2-0" class="link-arrow link-ext">Published bundle, 0.2.0 <span aria-hidden="true">↗</span></a>
 </div>
 </article>
 </div>
