@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 // Rules this file implements, for the "ok" line. Each task that adds a rule extends it.
-const IMPLEMENTED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17];
+const IMPLEMENTED_RULES = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19];
 
 // Files the site is made of besides the seeded assets (SPEC section 4).
 const SITE_FILES = ["index.html", "404.html", "styles.css", "copy.js", "_headers", "robots.txt"];
@@ -403,7 +403,7 @@ function rule4(ctx) {
   if (js !== null) {
     const bytes = Buffer.byteLength(js);
     if (bytes > ctx.config.budget.scriptBytes) {
-      ctx.fail(4, "site/copy.js", `is ${bytes} bytes, over the script budget of ${ctx.config.budget.scriptBytes}`, "trim it; copy.js only copies to the clipboard");
+      ctx.fail(4, "site/copy.js", `is ${bytes} bytes, over the script budget of ${ctx.config.budget.scriptBytes}`, "trim it; copy.js only copies to the clipboard and starts the video");
     }
     const found = js.match(/^\s*const COPY_FEEDBACK_MS = (\d+);$/gm) || [];
     if (found.length !== 1) {
@@ -769,10 +769,11 @@ function rule11(ctx) {
   for (const l of lines) ctx.fail(11, "site/", l, "do: write the macron as U+016B and only in the standalone word");
 }
 
-// ---- rule 12: headers (SPEC section 6, verbatim, plus the devlog feed's media type)
+// ---- rule 12: headers (SPEC section 6, verbatim, plus the devlog feed's media type and the
+// frame-src that lets rule 19's one player load)
 
 const HEADERS = `/*
-  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys; manifest-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; upgrade-insecure-requests
   X-Content-Type-Options: nosniff
   Referrer-Policy: no-referrer
   Permissions-Policy: camera=(), microphone=(), geolocation=()
@@ -1025,6 +1026,76 @@ function rule17(ctx) {
   }
 }
 
+// ---- rule 19: one video player, on the home page, loaded only by a click
+
+// The served HTML holds a poster and a play button and no frame. copy.js creates the frame when
+// the visitor presses play, so until then no page asks another host for anything. The header
+// that lets this one frame load is in rule 12's block.
+const VIDEO_ID = "tOuO5yImKys";
+const VIDEO_HOST = "www.youtube-nocookie.com";
+export const VIDEO_SRC = `https://${VIDEO_HOST}/embed/${VIDEO_ID}?autoplay=1`;
+export const VIDEO_REFERRER = "strict-origin-when-cross-origin";
+export const VIDEO_ALLOW = "autoplay; fullscreen";
+const VIDEO_LINK = `https://youtu.be/${VIDEO_ID}`;
+const VIDEO_POSTER = "/video-poster.jpg";
+const FRAME_TAG = /<(iframe|frame|embed|object)\b/i;
+
+function rule19(ctx) {
+  for (const rel of htmlFiles(ctx)) {
+    const src = need(ctx, 19, rel);
+    if (src === null) continue;
+    const file = `site/${rel}`;
+    // Read from the source text, so a frame inside <template> or <noscript> counts too.
+    const framed = FRAME_TAG.exec(src);
+    if (framed) ctx.fail(19, file, `has a <${framed[1].toLowerCase()}> element in the served HTML`, "remove it; the only frame is the one copy.js creates when the visitor presses play");
+    const tree = parseHtml(src);
+    const plays = findAll(tree, (n) => "data-video-src" in n.attrs);
+    if (rel !== "index.html") {
+      if (plays.length) ctx.fail(19, file, "has an element with data-video-src", "remove it; only the home page holds the player");
+      continue;
+    }
+    if (plays.length !== 1) {
+      ctx.fail(19, file, `has ${plays.length} elements with data-video-src`, "keep exactly one play button");
+      continue;
+    }
+    const play = plays[0];
+    const value = play.attrs["data-video-src"];
+    let url = null;
+    try {
+      url = new URL(value);
+    } catch {
+      // Reported below as a source on the wrong host.
+    }
+    if (!url || url.protocol !== "https:" || url.host !== VIDEO_HOST) {
+      ctx.fail(19, file, `line ${play.line}: the frame's source ${JSON.stringify(value)} is not on https://${VIDEO_HOST}`, `set data-video-src to exactly ${VIDEO_SRC}`);
+    } else if (value !== VIDEO_SRC) {
+      ctx.fail(19, file, `line ${play.line}: the frame's source is ${JSON.stringify(value)}`, `set data-video-src to exactly ${VIDEO_SRC}, with no other parameter`);
+    }
+    if (play.tag !== "button" || !("hidden" in play.attrs)) ctx.fail(19, file, `line ${play.line}: the play control is not a <button hidden>`, "make it a button that starts hidden; copy.js reveals it, so a page without script shows no dead button");
+    if ((play.attrs["aria-label"] || "").trim() === "") ctx.fail(19, file, `line ${play.line}: the play button has no aria-label`, "name what it does and that it loads the player");
+    const posters = play.parent ? findAll(play.parent, (n) => n.tag === "img") : [];
+    if (posters.length !== 1 || posters[0].attrs.src !== VIDEO_POSTER) ctx.fail(19, file, `line ${play.line}: the play button does not share its parent with the one poster ${VIDEO_POSTER}`, `put <img src="${VIDEO_POSTER}"> beside the button; the poster is served from the site`);
+    const links = byTag(tree, "noscript").flatMap((n) => findAll(n, (a) => a.tag === "a" && a.attrs.href === VIDEO_LINK));
+    if (links.length !== 1) ctx.fail(19, file, `has ${links.length} <noscript> links to ${VIDEO_LINK}`, `keep exactly one: <noscript><a href="${VIDEO_LINK}">…</a></noscript>`);
+  }
+  const js = need(ctx, 19, "copy.js");
+  if (js === null) return;
+  const file = "site/copy.js";
+  const made = [...js.matchAll(/createElement\(\s*([^)]*?)\s*\)/g)].map((m) => m[1]);
+  if (made.length !== 1 || made[0] !== '"iframe"') ctx.fail(19, file, `creates [${made.join(", ")}]`, 'create one element, document.createElement("iframe"), in the play button\'s click handler');
+  const assigned = (prop) => [...js.matchAll(new RegExp(`\\.${prop} = (.*);$`, "gm"))].map((m) => m[1]);
+  const referrer = assigned("referrerPolicy");
+  if (referrer.length === 0) ctx.fail(19, file, "does not set the frame's referrerPolicy", `add frame.referrerPolicy = "${VIDEO_REFERRER}"; the site's own policy is no-referrer and the player may refuse to play without a referrer`);
+  else if (referrer.length !== 1 || referrer[0] !== `"${VIDEO_REFERRER}"`) ctx.fail(19, file, `sets referrerPolicy to ${referrer.join(" and ")}`, `set it once, to "${VIDEO_REFERRER}"`);
+  const allow = assigned("allow");
+  if (allow.length !== 1 || allow[0] !== `"${VIDEO_ALLOW}"`) ctx.fail(19, file, `sets the frame's allow to ${allow.length ? allow.join(" and ") : "nothing"}`, `set it once, to "${VIDEO_ALLOW}": what playback and fullscreen need`);
+  const source = assigned("src");
+  if (source.length !== 1 || source[0] !== "play.dataset.videoSrc") ctx.fail(19, file, `sets a src to ${source.length ? source.join(" and ") : "nothing"}`, "set the frame's src once, from the play button's data-video-src");
+  if (js.includes("//")) ctx.fail(19, file, 'contains "//", so it may name a URL', "name no URL and write no // comment in copy.js; the frame's source comes from data-video-src, which this rule pins");
+  const html = /innerHTML|outerHTML|insertAdjacentHTML|document\.write|setAttribute/.exec(js);
+  if (html) ctx.fail(19, file, `uses ${html[0]}`, "build the frame with createElement and property assignments only, so this rule can read what it sets");
+}
+
 export function checkSite(overrides = {}) {
   const opts = { ...defaultOpts(), ...overrides };
   const failures = [];
@@ -1053,6 +1124,7 @@ export function checkSite(overrides = {}) {
   rule14(ctx);
   rule16(ctx);
   rule17(ctx);
+  rule19(ctx);
   return failures;
 }
 
@@ -1321,6 +1393,38 @@ CASES.push(
   { rule: 17, name: "rule 17: an entry with no way back to the index", expect: "has no link to /devlog/", inject: (t) => sub(t, newest(t).rel, 'href="/devlog/"', 'href="/"', true) },
   { rule: 17, name: "rule 17: air-gapped in an entry", expect: 'uses the word "air-gapped"', inject: (t) => sub(t, newest(t).rel, "</article>", "<p>An air-gapped build.</p></article>") },
   { rule: 17, name: "rule 17: the method called " + "pat" + "ented in the feed", expect: "uses the word", inject: (t) => sub(t, "devlog/feed.xml", "</subtitle>", ` A ${"pat" + "ented"} method.</subtitle>`) },
+);
+
+// The player (rule 19, with the frame rule in rule 12's header block).
+const PLAY_SRC = 'data-video-src="https://www.youtube-nocookie.com/embed/tOuO5yImKys?autoplay=1"';
+const FRAME_HTML = '<iframe src="https://www.youtube-nocookie.com/embed/tOuO5yImKys" referrerpolicy="strict-origin-when-cross-origin"></iframe>';
+
+CASES.push(
+  { rule: 19, name: "rule 19: a frame in the served home page", expect: "<iframe> element in the served HTML", inject: (t) => sub(t, "index.html", "</main>", `${FRAME_HTML}</main>`) },
+  { rule: 19, name: "rule 19: a frame inside a template", expect: "<iframe> element in the served HTML", inject: (t) => sub(t, "index.html", "</main>", `<template>${FRAME_HTML}</template></main>`) },
+  { rule: 19, name: "rule 19: a frame in a devlog entry", expect: "<iframe> element in the served HTML", inject: (t) => sub(t, newest(t).rel, "</article>", `${FRAME_HTML}</article>`) },
+  { rule: 19, name: "rule 19: an embed element in 404.html", expect: "<embed> element in the served HTML", inject: (t) => sub(t, "404.html", "</main>", '<embed src="/og.png"></main>') },
+  { rule: 19, name: "rule 19: the frame's source on another host", expect: "is not on https://www.youtube-nocookie.com", inject: (t) => sub(t, "index.html", PLAY_SRC, PLAY_SRC.replace("www.youtube-nocookie.com", "www.youtube.com")) },
+  { rule: 19, name: "rule 19: the frame's source on a look-alike host", expect: "is not on https://www.youtube-nocookie.com", inject: (t) => sub(t, "index.html", PLAY_SRC, PLAY_SRC.replace("www.youtube-nocookie.com", "www.youtube-nocookie.com.example.com")) },
+  { rule: 19, name: "rule 19: the frame's source over http", expect: "is not on https://www.youtube-nocookie.com", inject: (t) => sub(t, "index.html", PLAY_SRC, PLAY_SRC.replace("https://", "http://")) },
+  { rule: 19, name: "rule 19: an si parameter on the frame's source", expect: "the frame's source is", inject: (t) => sub(t, "index.html", PLAY_SRC, PLAY_SRC.replace("?autoplay=1", "?si=abc&amp;autoplay=1")) },
+  { rule: 19, name: "rule 19: another video in the frame's source", expect: "the frame's source is", inject: (t) => sub(t, "index.html", PLAY_SRC, PLAY_SRC.replace("tOuO5yImKys", "aaaaaaaaaaa")) },
+  { rule: 19, name: "rule 19: the referrer attribute missing", expect: "does not set the frame's referrerPolicy", inject: (t) => sub(t, "copy.js", '      frame.referrerPolicy = "strict-origin-when-cross-origin";\n', "") },
+  { rule: 19, name: "rule 19: the referrer attribute set to no-referrer", expect: "sets referrerPolicy to", inject: (t) => sub(t, "copy.js", 'frame.referrerPolicy = "strict-origin-when-cross-origin"', 'frame.referrerPolicy = "no-referrer"') },
+  { rule: 19, name: "rule 19: a wider allow list", expect: "sets the frame's allow to", inject: (t) => sub(t, "copy.js", '"autoplay; fullscreen"', '"autoplay; fullscreen; camera"') },
+  { rule: 19, name: "rule 19: a src written in the script", expect: "sets a src to", inject: (t) => sub(t, "copy.js", "frame.src = play.dataset.videoSrc;", 'frame.src = "https:" + "/" + "/example.com/";') },
+  { rule: 19, name: "rule 19: a URL in the script", expect: 'contains "//"', inject: (t) => sub(t, "copy.js", "frame.focus();", 'frame.focus();\n      new Image().src = "https://example.com/x";') },
+  { rule: 19, name: "rule 19: a second created element", expect: "creates [", inject: (t) => sub(t, "copy.js", "frame.focus();", 'frame.focus();\n      document.createElement("iframe");') },
+  { rule: 19, name: "rule 19: a frame written as markup by the script", expect: "uses innerHTML", inject: (t) => sub(t, "copy.js", "frame.focus();", 'frame.focus();\n      play.innerHTML = "";') },
+  { rule: 19, name: "rule 19: a play button that does not start hidden", expect: "is not a <button hidden>", inject: (t) => sub(t, "index.html", 'class="video-play" hidden ', 'class="video-play" ') },
+  { rule: 19, name: "rule 19: a second play button", expect: "2 elements with data-video-src", inject: (t) => sub(t, "index.html", "</main>", `<button type="button" hidden ${PLAY_SRC} aria-label="x"></button></main>`) },
+  { rule: 19, name: "rule 19: a play button in the devlog index", expect: "only the home page holds the player", inject: (t) => sub(t, "devlog/index.html", "</main>", `<button type="button" hidden ${PLAY_SRC} aria-label="x"></button></main>`) },
+  { rule: 19, name: "rule 19: the poster swapped for another image", expect: "the one poster /video-poster.jpg", inject: (t) => sub(t, "index.html", 'src="/video-poster.jpg"', 'src="/og.png"') },
+  { rule: 19, name: "rule 19: the noscript link removed", expect: "0 <noscript> links", inject: (t) => editFile(t, "index.html", (s) => s.replace(/<noscript>[\s\S]*?<\/noscript>/, "")) },
+  { rule: 5, name: "rule 5: a poster loaded from another host", expect: "not root-relative", inject: (t) => sub(t, "index.html", 'src="/video-poster.jpg"', 'src="https://i.ytimg.com/vi/tOuO5yImKys/maxresdefault.jpg"') },
+  { rule: 2, name: "rule 2: a changed poster", expect: "video-poster.jpg", inject: (t) => fs.appendFileSync(path.join(t.site, "video-poster.jpg"), " ") },
+  { rule: 12, name: "rule 12: the frame rule widened to the whole host", expect: "differs from the block in SPEC", inject: (t) => sub(t, "_headers", "frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys;", "frame-src https://www.youtube-nocookie.com;") },
+  { rule: 12, name: "rule 12: the frame rule removed", expect: "differs from the block in SPEC", inject: (t) => sub(t, "_headers", " frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys;", "") },
 );
 
 function makeTemp(opts) {

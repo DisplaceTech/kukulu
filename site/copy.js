@@ -1,5 +1,18 @@
 (() => {
   const COPY_FEEDBACK_MS = 2400;
+  for (const play of document.querySelectorAll("button[data-video-src]")) {
+    play.hidden = false;
+    play.addEventListener("click", () => {
+      const frame = document.createElement("iframe");
+      frame.className = "video-frame";
+      frame.title = "Walkthrough video";
+      frame.referrerPolicy = "strict-origin-when-cross-origin";
+      frame.allow = "autoplay; fullscreen";
+      frame.src = play.dataset.videoSrc;
+      play.parentNode.replaceChildren(frame);
+      frame.focus();
+    });
+  }
   if (typeof navigator.clipboard?.writeText !== "function") return;
   for (const button of document.querySelectorAll("button[data-copy-for]")) {
     const id = button.dataset.copyFor;
