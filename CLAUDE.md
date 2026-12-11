@@ -202,7 +202,7 @@ Principles (SPEC §3), as a checklist for every site task:
 - `docs/site/mockup.html` is the approved design and copy. Copy its words, numbers, headings, table cells, link targets and `aria-*` exactly. Write the display name with U+016B, never in ASCII.
 - No `style=` (inline SVG included), no `<style>`, no `on*=` attribute. All styling is in `site/styles.css`. A token colour on SVG comes from a class or `currentColor`, never `fill="var(--x)"`.
 - One script, `<script src="/copy.js" defer></script>`, in `index.html` only. `copy.js` is one IIFE whose line 2 is `const COPY_FEEDBACK_MS = 2400;`, indented two spaces; at most 2,048 bytes.
-- No third-party request: root-relative `src`, `<link href>` and `url()` only; canonical `https://kukulu.tech/`; `og:image` `https://kukulu.tech/og.png`.
+- No third-party request until the visitor presses play: root-relative `src`, `<link href>` and `url()` only; canonical `https://kukulu.tech/`; `og:image` `https://kukulu.tech/og.png`. The served HTML holds no frame. Pressing play on the home page's video loads YouTube's player in the one frame `copy.js` creates, from `https://www.youtube-nocookie.com/embed/tOuO5yImKys?autoplay=1` (`check-site` rule 19; `docs/site/DEPLOY.md`, "The video").
 - Tokens: one `:root{…}` (dark), one `@media (prefers-color-scheme: light){:root{…}}`, and `@media print` repeating the light rule, with the mockup's names and values. No `data-theme`, no theme toggle.
 - Copy buttons start `hidden`; `styles.css` has `[hidden]{display:none !important}`.
 - Node ≥ 22 built-ins only, `node:` prefix, no shebang in the new scripts (pre-commit would then demand the executable bit). Write a macron letter in script source as `\u016b`.

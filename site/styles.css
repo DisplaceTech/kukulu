@@ -67,12 +67,20 @@ code,pre{font-family:var(--mono)}
 .install pre.lines{margin:0;padding:0 20px;font-size:clamp(14px,1.5vw,18px);line-height:2;color:var(--code-ink);white-space:pre}
 .copy-status{margin:0;min-height:14px;font-family:var(--mono);font-size:12px;color:var(--accent-text)}
 .install .copy-status{padding:0 20px 14px;color:var(--code-accent)}
+.video{max-width:800px;background:var(--code-bg);border:1px solid var(--line2);border-radius:12px;overflow:hidden}
+.video-stage{position:relative;aspect-ratio:16/9}
+.video-poster,.video-frame{display:block;width:100%;height:100%;border:0;object-fit:cover}
+.video-play{position:absolute;inset:0;width:100%;display:flex;align-items:flex-end;justify-content:flex-end;padding:20px;border:0;background:none;cursor:pointer}
+.video-play:focus-visible{outline-offset:-6px}
+.video-icon{fill:currentColor}
+.video-note{margin:0;padding:12px 20px;font-size:14px;line-height:1.5;color:var(--code-muted)}
+.video-note a{color:var(--code-accent)}
 .cta-row{display:flex;flex-wrap:wrap;align-items:center;gap:16px 24px}
 .btn-outline{min-height:48px;display:inline-flex;align-items:center;padding:0 24px;border:1.5px solid var(--ink);border-radius:8px;color:var(--ink);text-decoration:none;font-weight:700}
 .btn-outline:hover{background:var(--ink);color:var(--bg)}
 .link-arrow{min-height:48px;display:inline-flex;align-items:center;gap:8px;font-weight:600}
 .meaning{margin:0;font-style:italic;font-size:15px;color:var(--muted)}
-.copy{min-height:44px;display:inline-flex;align-items:center;gap:10px;padding:0 20px;border:0;border-radius:8px;background:var(--code-accent);color:#1B1206;font-family:"Hanken Grotesk",system-ui,sans-serif;font-size:16px;font-weight:700;cursor:pointer}
+.copy,.video-pill{min-height:44px;display:inline-flex;align-items:center;gap:10px;padding:0 20px;border:0;border-radius:8px;background:var(--code-accent);color:#1B1206;font-family:"Hanken Grotesk",system-ui,sans-serif;font-size:16px;font-weight:700;cursor:pointer}
 .copy:hover{filter:brightness(1.08)}
 .copy.small{min-height:44px;padding:0 14px;font-size:14px}
 pre.lines{counter-reset:line}

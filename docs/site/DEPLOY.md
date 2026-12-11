@@ -10,7 +10,7 @@ Pages can serve an apex domain such as `kukulu.tech` only when the domain is a z
 2. At the registrar where you bought `kukulu.tech`, replace its nameservers with the two Cloudflare assigns.
 3. Wait for the zone to show **Active**.
 
-Then set these zone options, because the page's Content-Security-Policy blocks any script Cloudflare injects, and the page promises no tracking:
+Then set these zone options, because the page's Content-Security-Policy blocks any script Cloudflare injects, and the site requests nothing from a third party until a visitor presses play on the home page's video:
 
 | Setting | Where | Value |
 |---|---|---|
@@ -86,6 +86,7 @@ Run it against the branch preview URL that Cloudflare shows on the deployment, t
    - nothing scrolls sideways;
    - the kahakō renders in every Kūkulu, including the figure caption and the footer;
    - the copy buttons copy;
+   - the video shows its poster and a play button, and one press starts it with no error screen;
    - Tab shows a focus ring on every link and button, starting with the skip link.
 6. **The social card.** Paste `https://kukulu.tech/` into a draft post on Mastodon or Slack. The card shows `og.png` and the title.
 7. **Before announcing,** make `DisplaceTech/kukulu`, `ericmann/cleanflate` and `ericmann/cleanflate-bench` public. The install command and the Proof section's links depend on them.
@@ -111,6 +112,24 @@ curl -s -o /dev/null -w '%{http_code}\n' "$URL/devlog/no-such/"    # 404
 ```
 
 `site/_headers` gives the feed its media type, as it does for `/marketplace.json`; without that rule Pages serves it with the type it gives `.xml` files. Paste `$URL/devlog/feed.xml` into a feed reader once to see that it reads the entries.
+
+## The video
+
+The home page holds one video, above the install command. The served page has a poster, `site/video-poster.jpg` (a frame of the video, seeded from `docs/site/assets/`), and a play button. It has no frame. Nothing is requested from a third party until the visitor presses play, and pressing play loads YouTube's player: `site/copy.js` then creates one frame whose source is `https://www.youtube-nocookie.com/embed/tOuO5yImKys?autoplay=1`. From then on the player makes its own requests, to YouTube and to other Google hosts, and this site controls none of them. Without script the button stays hidden and a `<noscript>` link leads to the video.
+
+Three things let that one frame load and keep everything else out:
+
+- `site/_headers` carries `frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys` in the Content-Security-Policy. It names the one path, so no other page of that host can be framed, and no other host at all. It is the only directive that names another host.
+- The frame carries `referrerpolicy="strict-origin-when-cross-origin"`. The site's own `Referrer-Policy` is `no-referrer`, and the player may refuse to play when it gets no referrer; with the attribute it gets the site's origin and no path.
+- The frame's `allow` is `autoplay; fullscreen`, which is what one press to start and the fullscreen button need.
+
+`npm run check:site` (rule 19) fails when a frame is in the served HTML of any page, when the frame's source is on another host or is not exactly the one above, or when the script does not set the referrer attribute. `npm run check:site:browser` loads every page, fails when a page requests anything from another host before a click, then presses play on the home page and holds the frame and its one request to the same values. It answers that request itself, so the check needs no network and never reaches YouTube. Whether the video really plays is checked by eye: item 5 of the launch checklist.
+
+After a deploy, add this to the header checks:
+
+```bash
+curl -sI "$URL/" | grep -io 'frame-src [^;]*'    # frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys
+```
 
 ## Rolling back
 

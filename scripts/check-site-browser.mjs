@@ -2,7 +2,12 @@
 // docs/site/checks.json and in both color schemes the page must not overflow,
 // must load without console errors or CSP violations, must show its copy
 // buttons (the script ran) and must have loaded the font that carries the
-// kahako. Node built-ins only: Node's global WebSocket, no Playwright.
+// kahako. It also holds every page to the site's statement about other hosts:
+// nothing is requested from one until the visitor presses play on the home page,
+// and that press creates one frame, on the player's host, with its referrer
+// attribute. Requests for another host are answered here and never leave the
+// machine, so the check needs no network. Node built-ins only: Node's global
+// WebSocket, no Playwright.
 //
 //   node scripts/check-site-browser.mjs [--shots]
 //   node scripts/check-site-browser.mjs --self-test
@@ -15,7 +20,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadConfig, sitePages } from "./check-site.mjs";
+import { loadConfig, sitePages, VIDEO_ALLOW, VIDEO_REFERRER, VIDEO_SRC } from "./check-site.mjs";
 import { start } from "./serve-site.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -138,8 +143,26 @@ const PAGE_PROBE = `(async () => {
       return { id: b.dataset.copyFor, hidden: b.hidden, w: r.width, h: r.height };
     }),
     font: document.fonts.check('16px "Hanken Grotesk"', "\\u016b"),
+    frames: document.querySelectorAll("iframe, frame, embed, object").length,
+    plays: [...document.querySelectorAll("[data-video-src]")].map((b) => {
+      const r = b.getBoundingClientRect();
+      const img = b.parentNode.querySelector("img");
+      return { hidden: b.hidden, w: r.width, h: r.height, poster: img ? img.naturalWidth : 0 };
+    }),
     light: matchMedia("(prefers-color-scheme: light)").matches,
   };
+})()`;
+
+// Clicks the play button, waits out the settle time and reports every frame then in the page.
+const PRESS_PROBE = `(async () => {
+  const play = document.querySelector("button[data-video-src]");
+  if (!play) return null;
+  play.click();
+  await new Promise((r) => setTimeout(r, ${SETTLE_MS * 2}));
+  return [...document.querySelectorAll("iframe, frame, embed, object")].map((f) => {
+    const r = f.getBoundingClientRect();
+    return { src: f.getAttribute("src"), referrerpolicy: f.getAttribute("referrerpolicy"), allow: f.getAttribute("allow"), title: f.getAttribute("title"), w: r.width, h: r.height };
+  });
 })()`;
 
 // Starts Chrome with a throwaway profile, hands fn a session, and always ends with the
@@ -161,9 +184,21 @@ async function withBrowser(fn) {
     const page = (method, params) => conn.send(method, params, sessionId);
     let events = [];
     let loadWaiters = [];
+    // Every request is paused. One for the page's own origin goes on; one for any other host is
+    // recorded and answered with an empty page, so it never leaves the machine.
+    let origin = "";
+    let foreign = [];
     conn.on((msg) => {
       if (msg.sessionId !== sessionId) return;
-      if (msg.method === "Page.loadEventFired") {
+      if (msg.method === "Fetch.requestPaused") {
+        const { requestId, request } = msg.params;
+        if (!/^https?:/.test(request.url) || new URL(request.url).origin === origin) {
+          page("Fetch.continueRequest", { requestId }).catch(() => {});
+        } else {
+          foreign.push({ url: request.url, referer: Object.entries(request.headers).find(([k]) => k.toLowerCase() === "referer")?.[1] ?? null });
+          page("Fetch.fulfillRequest", { requestId, responseCode: 200, responseHeaders: [{ name: "Content-Type", value: "text/html" }], body: "" }).catch(() => {});
+        }
+      } else if (msg.method === "Page.loadEventFired") {
         loadWaiters.forEach((w) => w());
         loadWaiters = [];
       } else if (msg.method === "Log.entryAdded" && msg.params.entry.level === "error") {
@@ -176,12 +211,39 @@ async function withBrowser(fn) {
       }
     });
     for (const domain of ["Runtime", "Log", "Page"]) await page(`${domain}.enable`);
+    await page("Fetch.enable", { patterns: [{ urlPattern: "*" }] });
+
+    // Presses play on the loaded page and holds what follows to rule 19: one frame, on the
+    // player's host, with its referrer attribute, and one request, which carries the page's origin.
+    const press = async (label) => {
+      const failures = [];
+      foreign = [];
+      events = [];
+      const pressed = await page("Runtime.evaluate", { expression: PRESS_PROBE, awaitPromise: true, returnByValue: true });
+      if (pressed.exceptionDetails) return [`${label}: pressing play threw: ${pressed.exceptionDetails.exception?.description || pressed.exceptionDetails.text}`];
+      const frames = pressed.result.value;
+      if (frames === null) return failures; // No button: reported from the page probe.
+      if (frames.length !== 1) failures.push(`${label}: pressing play left ${frames.length} frames, not one`);
+      for (const f of frames) {
+        if (f.src !== VIDEO_SRC) failures.push(`${label}: the frame's src is ${JSON.stringify(f.src)}, not ${VIDEO_SRC}`);
+        if (f.referrerpolicy !== VIDEO_REFERRER) failures.push(`${label}: the frame's referrerpolicy attribute is ${JSON.stringify(f.referrerpolicy)}, not "${VIDEO_REFERRER}"`);
+        if (f.allow !== VIDEO_ALLOW) failures.push(`${label}: the frame's allow attribute is ${JSON.stringify(f.allow)}, not "${VIDEO_ALLOW}"`);
+        if (!f.title) failures.push(`${label}: the frame has no title`);
+        if (f.w === 0 || f.h === 0) failures.push(`${label}: the frame is not shown (${f.w}x${f.h})`);
+      }
+      if (foreign.length !== 1 || foreign[0].url !== VIDEO_SRC) failures.push(`${label}: pressing play requested [${foreign.map((f) => f.url).join(", ")}], not only ${VIDEO_SRC}; check the frame's src and the CSP's frame-src`);
+      else if (foreign[0].referer !== `${origin}/`) failures.push(`${label}: the frame's request carried the referrer ${JSON.stringify(foreign[0].referer)}, not the page's origin; the player may refuse to play without one`);
+      for (const e of events) failures.push(`${label}: after pressing play: ${e}`);
+      return failures;
+    };
 
     // One page load at one width and scheme; returns the failures it found.
-    const visit = async (url, width, scheme, { shots = false, copy = true, name = "" } = {}) => {
+    const visit = async (url, width, scheme, { shots = false, copy = true, video = copy, name = "" } = {}) => {
       const label = `${name ? `${name} ` : ""}${width} ${scheme}`;
       const failures = [];
       events = [];
+      foreign = [];
+      origin = new URL(url).origin;
       await page("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: false });
       await page("Emulation.setEmulatedMedia", { features: [{ name: "prefers-color-scheme", value: scheme }] });
       const loaded = new Promise((resolve) => loadWaiters.push(resolve));
@@ -202,7 +264,15 @@ async function withBrowser(fn) {
         }
         if (!r.font) failures.push(`${label}: the Hanken Grotesk latin-ext subset did not load, so the kahako has no font; check the @font-face url and the CSP`);
         if (r.light !== (scheme === "light")) failures.push(`${label}: prefers-color-scheme emulation did not take effect`);
+        if (r.frames > 0) failures.push(`${label}: the page holds ${r.frames} frame(s) before any click; remove them, the only frame is the one the play button creates`);
+        if (video && r.plays.length !== 1) failures.push(`${label}: found ${r.plays.length} play buttons, not one`);
+        if (!video && r.plays.length > 0) failures.push(`${label}: has a play button; remove it, only the home page holds the player`);
+        for (const b of video ? r.plays : []) {
+          if (b.hidden || b.w === 0 || b.h === 0) failures.push(`${label}: the play button is not shown (hidden ${b.hidden}, ${b.w}x${b.h}); copy.js did not run`);
+          if (b.poster === 0) failures.push(`${label}: the poster did not load; check its src and the CSP's img-src`);
+        }
       }
+      for (const f of foreign) failures.push(`${label}: requested ${f.url} before any click; nothing may be requested from another host until the visitor presses play`);
       for (const e of events) failures.push(`${label}: ${e}`);
       if (shots) {
         const m = await page("Page.getLayoutMetrics");
@@ -217,6 +287,7 @@ async function withBrowser(fn) {
         const slug = name === "/" || name === "" ? "" : `${name.replace(/^\/|\/$/g, "").replace(/\//g, "-")}-`;
         fs.writeFileSync(path.join(dir, `${slug}${width}-${scheme}.png`), Buffer.from(shot.data, "base64"));
       }
+      if (video) failures.push(...(await press(label)));
       return failures;
     };
     return await fn({ visit, profile, pid: child.pid });
@@ -333,6 +404,58 @@ const CASES = [
     name: "a page with no copy buttons is caught",
     expect: "no [data-copy-for] buttons",
     inject: (dir) => replaceAllIn(dir, "index.html", "data-copy-for", "data-self-test-for"),
+  },
+  {
+    name: "a request for another host before a click is caught",
+    expect: "before any click",
+    // The script presses play by itself, so the frame's request leaves at load.
+    inject: (dir) => fs.appendFileSync(path.join(dir, "copy.js"), '\ndocument.querySelector("button[data-video-src]").click();\n'),
+  },
+  {
+    name: "a frame in the page before a click is caught",
+    expect: "frame(s) before any click",
+    inject: (dir) => replaceIn(dir, "index.html", "</main>", `<iframe src="${VIDEO_SRC}" referrerpolicy="${VIDEO_REFERRER}"></iframe></main>`),
+  },
+  {
+    name: "a frame on another host is caught",
+    expect: "the frame's src is",
+    inject: (dir) => replaceIn(dir, "index.html", "https://www.youtube-nocookie.com/embed/", "https://www.youtube.com/embed/"),
+  },
+  {
+    name: "a frame the header does not allow is caught",
+    expect: "after pressing play: console log error",
+    inject: (dir) => replaceIn(dir, "_headers", " frame-src https://www.youtube-nocookie.com/embed/tOuO5yImKys;", ""),
+  },
+  {
+    name: "a frame with no referrer attribute is caught",
+    expect: "the frame's referrerpolicy attribute is null",
+    inject: (dir) => replaceIn(dir, "copy.js", '      frame.referrerPolicy = "strict-origin-when-cross-origin";\n', ""),
+  },
+  {
+    name: "a frame request with no referrer is caught",
+    expect: "carried the referrer null",
+    inject: (dir) => replaceIn(dir, "copy.js", '      frame.referrerPolicy = "strict-origin-when-cross-origin";\n', ""),
+  },
+  {
+    name: "a wider allow attribute is caught",
+    expect: "the frame's allow attribute is",
+    inject: (dir) => replaceIn(dir, "copy.js", '"autoplay; fullscreen"', '"autoplay; fullscreen; camera"'),
+  },
+  {
+    name: "a play button that is never shown is caught",
+    expect: "the play button is not shown",
+    inject: (dir) => fs.appendFileSync(path.join(dir, "styles.css"), "\n[data-video-src]{display:none !important}\n"),
+  },
+  {
+    name: "a missing poster is caught",
+    expect: "the poster did not load",
+    inject: (dir) => fs.rmSync(path.join(dir, "video-poster.jpg")),
+  },
+  {
+    name: "a play button on a devlog page is caught",
+    expect: "only the home page holds the player",
+    page: "/devlog/",
+    inject: (dir) => replaceIn(dir, "devlog/index.html", "</main>", `<button type="button" data-video-src="${VIDEO_SRC}">Play</button></main>`),
   },
   {
     name: "overflow on the devlog index is caught",
